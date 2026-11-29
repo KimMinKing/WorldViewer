@@ -83,6 +83,9 @@ import dev.worldviewer.reader.AnnotationType
 import dev.worldviewer.reader.AutomaticChapter
 import dev.worldviewer.reader.AutomaticChapterDetector
 import dev.worldviewer.reader.ChapterTranslationRangeSelector
+import dev.worldviewer.reader.ChapterTranslationRange
+import dev.worldviewer.reader.SavedChapterTranslation
+import dev.worldviewer.reader.SavedChapterTranslationStore
 import dev.worldviewer.reader.BlockRenderer
 import dev.worldviewer.reader.BookCatalog
 import dev.worldviewer.reader.BookCatalogEntry
@@ -258,6 +261,8 @@ class MainActivity : Activity() {
     private var currentReaderStyle = ReaderStyle.DEFAULT
     private var volumeKeysTurnPages = false
     private var animatePageTurns = false
+    private var topTapPercent = 40
+    private var bottomTapPercent = 40
     private var currentReaderTypeface: Typeface? = null
     private var documentUtf16Length = 0
     private var trackingReadingProgress = false
@@ -468,7 +473,7 @@ class MainActivity : Activity() {
                         setReaderChromeVisible(false, animate = true)
                         return true
                     }
-                    return when (ReaderTapZones.action(event.y, reader.height)) {
+                    return when (ReaderTapZones.action(event.y, reader.height, topTapPercent, bottomTapPercent)) {
                         ReaderTapAction.PREVIOUS_PAGE -> pageReader(-1)
                         ReaderTapAction.TOGGLE_CONTROLS -> reader.performClick()
                         ReaderTapAction.NEXT_PAGE -> pageReader(1)
@@ -873,7 +878,8 @@ class MainActivity : Activity() {
                 readerStyleStore().cleanStalePartials() +
                 manualChapterStore().cleanStalePartials() +
                 userMeaningStore().cleanStalePartials() +
-                userAnnotationStore().cleanStalePartials()
+                userAnnotationStore().cleanStalePartials() +
+                savedChapterTranslationStore().cleanStalePartials()
             if (removedPartials > 0) {
                 Log.i(IMPORT_TAG, "removedStalePartials=$removedPartials")
             }
@@ -986,6 +992,8 @@ class MainActivity : Activity() {
                 currentReaderStyle = resolvedStyle
                 volumeKeysTurnPages = stylePreferences.volumeKeysTurnPages
                 animatePageTurns = stylePreferences.animatePageTurns
+                topTapPercent = stylePreferences.topTapPercent
+                bottomTapPercent = stylePreferences.bottomTapPercent
                 currentReaderTypeface = resolvedTypeface
                 applyReaderTheme(resolvedStyle)
                 val adapter = TextBlockAdapter(blockSource, renderer, resolvedStyle)
@@ -2631,24 +2639,65 @@ class MainActivity : Activity() {
 
     private fun showPageTurnSettings() {
         var selected = if (animatePageTurns) 1 else 0
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24.dp, 12.dp, 24.dp, 12.dp)
+        }
+        val choices = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        listOf(R.string.reader_page_turn_instant, R.string.reader_page_turn_animated).forEachIndexed { index, label ->
+            choices.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = getString(label)
+                isChecked = selected == index
+            })
+        }
+        choices.setOnCheckedChangeListener { group, checked ->
+            selected = group.indexOfChild(group.findViewById(checked))
+        }
+        container.addView(choices)
+        val zoneLabel = TextView(this)
+        val topSlider = SeekBar(this).apply { max = 90; progress = topTapPercent }
+        val bottomSlider = SeekBar(this).apply { max = 90; progress = bottomTapPercent }
+        container.addView(zoneLabel)
+        container.addView(topSlider)
+        container.addView(bottomSlider)
+        fun updateZoneLabel() {
+            zoneLabel.text = getString(R.string.reader_tap_zone_sizes,
+                topSlider.progress, 100 - topSlider.progress - bottomSlider.progress, bottomSlider.progress)
+        }
+        val zoneListener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (topSlider.progress + bottomSlider.progress > 90) {
+                    if (bar === topSlider) bottomSlider.progress = 90 - value
+                    else topSlider.progress = 90 - value
+                }
+                updateZoneLabel()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        }
+        topSlider.setOnSeekBarChangeListener(zoneListener)
+        bottomSlider.setOnSeekBarChangeListener(zoneListener)
+        updateZoneLabel()
         AlertDialog.Builder(this)
             .setTitle(R.string.reader_page_turn_settings)
-            .setSingleChoiceItems(
-                arrayOf(getString(R.string.reader_page_turn_instant), getString(R.string.reader_page_turn_animated)),
-                selected,
-            ) { _, which -> selected = which }
+            .setView(ScrollView(this).apply { addView(container) })
             .setPositiveButton(R.string.reader_style_save) { _, _ ->
                 val enabled = selected == 1
+                val top = topSlider.progress
+                val bottom = bottomSlider.progress
                 blockExecutor.execute {
                     val result = runCatching {
                         val latest = readerStyleStore().load() ?: ReaderStylePreferences()
-                        readerStyleStore().save(latest.copy(animatePageTurns = enabled))
-                        enabled
+                        readerStyleStore().save(latest.copy(animatePageTurns = enabled,
+                            topTapPercent = top, bottomTapPercent = bottom))
                     }
                     runOnUiThread {
                         if (isDestroyed) return@runOnUiThread
-                        result.onSuccess { saved ->
-                            animatePageTurns = saved
+                        result.onSuccess {
+                            animatePageTurns = enabled
+                            topTapPercent = top
+                            bottomTapPercent = bottom
                             Toast.makeText(this, R.string.reader_page_turn_saved, Toast.LENGTH_SHORT).show()
                         }.onFailure(::showStyleFailure)
                     }
@@ -3241,6 +3290,8 @@ class MainActivity : Activity() {
     private fun userMeaningStore(): UserMeaningStore = UserMeaningStore(File(filesDir, "user-meanings"))
 
     private fun userAnnotationStore(): UserAnnotationStore = UserAnnotationStore(File(filesDir, "user-annotations"))
+    private fun savedChapterTranslationStore(): SavedChapterTranslationStore =
+        SavedChapterTranslationStore(File(filesDir, "chapter-translations"))
 
     private fun readingPositionStore(): ReadingPositionStore =
         ReadingPositionStore(File(filesDir, "reading-positions"))
@@ -3319,6 +3370,7 @@ class MainActivity : Activity() {
                 getString(R.string.backup_restore),
                 getString(R.string.reading_time),
                 getString(R.string.azure_usage_title),
+                getString(R.string.saved_chapter_translations),
                 getString(R.string.deepseek_chapter_title),
                 getString(R.string.bookmark_here),
                 getString(R.string.annotations),
@@ -3332,9 +3384,10 @@ class MainActivity : Activity() {
                     1 -> showBackupRestoreMenu()
                     2 -> showReadingTime()
                     3 -> showAzureUsage()
-                    4 -> showDeepSeekChapter()
-                    5 -> addBookmarkHere()
-                    6 -> showAnnotations()
+                    4 -> showSavedChapterTranslations()
+                    5 -> showDeepSeekChapter()
+                    6 -> addBookmarkHere()
+                    7 -> showAnnotations()
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -3364,7 +3417,7 @@ class MainActivity : Activity() {
                 bounds.onSuccess { range ->
                     adapter.readRange(range.startUtf16, range.endUtf16) { text ->
                         if (isDestroyed || generation != chapterTranslationGeneration || currentDocumentSha256 != documentId) return@readRange
-                        text.onSuccess { showDeepSeekChapterConfirmation(range.title, it) }
+                        text.onSuccess { showDeepSeekChapterConfirmation(range, it) }
                             .onFailure(::showDeepSeekChapterFailure)
                     }
                 }.onFailure(::showDeepSeekChapterFailure)
@@ -3396,7 +3449,7 @@ class MainActivity : Activity() {
         return StreamingTextIndex.Reader(indexFile, dataFile)
     }
 
-    private fun showDeepSeekChapterConfirmation(title: String, source: String) {
+    private fun showDeepSeekChapterConfirmation(range: ChapterTranslationRange, source: String) {
         val keyInput = EditText(this).apply {
             hint = getString(R.string.deepseek_key_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -3418,17 +3471,17 @@ class MainActivity : Activity() {
                 }
                 keyInput.setText("")
                 keyDialog.dismiss()
-                showDeepSeekSendConfirmation(title, source, key)
+                showDeepSeekSendConfirmation(range, source, key)
             }
         }
         keyDialog.show()
     }
 
-    private fun showDeepSeekSendConfirmation(title: String, source: String, key: String) {
+    private fun showDeepSeekSendConfirmation(range: ChapterTranslationRange, source: String, key: String) {
         val summary = TextView(this).apply {
             text = getString(
                 R.string.deepseek_chapter_confirm,
-                title,
+                range.title,
                 source.length,
                 source.trim().take(40),
                 source.trim().takeLast(40),
@@ -3443,12 +3496,12 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.deepseek_chapter_title)
             .setView(ScrollView(this).apply { addView(content) })
-            .setPositiveButton(R.string.deepseek_chapter_send) { _, _ -> requestDeepSeekChapter(title, source, key) }
+            .setPositiveButton(R.string.deepseek_chapter_send) { _, _ -> requestDeepSeekChapter(range, source, key) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun requestDeepSeekChapter(title: String, source: String, key: String) {
+    private fun requestDeepSeekChapter(range: ChapterTranslationRange, source: String, key: String) {
         cancelDeepSeekChapter()
         val generation = ++chapterTranslationGeneration
         val documentId = currentDocumentSha256
@@ -3463,12 +3516,29 @@ class MainActivity : Activity() {
         dictionaryExecutor.execute {
             if (generation != chapterTranslationGeneration) return@execute
             val result = runCatching { translator.translate(key, source) }
+            if (generation != chapterTranslationGeneration) return@execute
+            val stored = result.getOrNull()?.let { translated ->
+                runCatching {
+                    savedChapterTranslationStore().save(SavedChapterTranslation(
+                        documentSha256 = requireNotNull(documentId),
+                        startUtf16 = range.startUtf16,
+                        endUtf16 = range.endUtf16,
+                        title = range.title,
+                        createdAtEpochMillis = System.currentTimeMillis(),
+                        inputTokens = translated.inputTokens,
+                        outputTokens = translated.outputTokens,
+                        sections = translated.sections.map { SavedChapterTranslation.Section(it.source, it.translation) },
+                    ))
+                }
+            }
             runOnUiThread {
                 if (isDestroyed || generation != chapterTranslationGeneration || currentDocumentSha256 != documentId) return@runOnUiThread
                 chapterTranslationDialog?.dismiss()
                 chapterTranslationDialog = null
                 activeChapterTranslator = null
-                result.onSuccess { showDeepSeekChapterResult(title, it) }
+                result.onSuccess { translated ->
+                    showDeepSeekChapterResult(range.title, translated, stored?.isSuccess == true)
+                }
                     .onFailure(::showDeepSeekChapterFailure)
             }
         }
@@ -3482,26 +3552,85 @@ class MainActivity : Activity() {
         chapterTranslationDialog = null
     }
 
-    private fun showDeepSeekChapterResult(title: String, result: DeepSeekChapterTranslator.Result) {
-        val content = StringBuilder()
-        result.sections.forEachIndexed { index, section ->
-            content.append(index + 1).append(" · 원문\n")
-                .append(section.source.trim()).append("\n\n한국어 · AI 번역\n")
-                .append(section.translation).append("\n\n")
+    private fun showDeepSeekChapterResult(title: String, result: DeepSeekChapterTranslator.Result, saved: Boolean) {
+        showChapterTranslation(title, result.sections.map { SavedChapterTranslation.Section(it.source, it.translation) },
+            result.inputTokens, result.outputTokens, saved)
+    }
+
+    private fun showSavedChapterTranslations() {
+        val documentId = currentDocumentSha256 ?: return
+        blockExecutor.execute {
+            val result = runCatching { savedChapterTranslationStore().listSummaries(documentId) }
+            runOnUiThread {
+                if (isDestroyed || currentDocumentSha256 != documentId) return@runOnUiThread
+                result.onSuccess { entries ->
+                    if (entries.isEmpty()) {
+                        AlertDialog.Builder(this).setTitle(R.string.saved_chapter_translations)
+                            .setMessage(R.string.saved_chapter_translation_empty)
+                            .setPositiveButton(android.R.string.ok, null).show()
+                    } else {
+                        val labels = entries.map { "${it.title} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.createdAtEpochMillis))}" }
+                        AlertDialog.Builder(this).setTitle(R.string.saved_chapter_translations)
+                            .setItems(labels.toTypedArray()) { _, which ->
+                                entries.getOrNull(which)?.let { summary ->
+                                    blockExecutor.execute {
+                                        val saved = runCatching { savedChapterTranslationStore().load(summary.file) }
+                                        runOnUiThread {
+                                            if (isDestroyed || currentDocumentSha256 != documentId) return@runOnUiThread
+                                            saved.onSuccess {
+                                                showChapterTranslation(it.title, it.sections, it.inputTokens, it.outputTokens, true)
+                                            }.onFailure(::showDeepSeekChapterFailure)
+                                        }
+                                    }
+                                }
+                            }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    }
+                }.onFailure(::showDeepSeekChapterFailure)
+            }
         }
-        val peakEstimate = (result.inputTokens * 0.30 + result.outputTokens * 1.20) / 1_000_000.0
-        content.append(getString(R.string.deepseek_chapter_usage, result.inputTokens, result.outputTokens, peakEstimate))
+    }
+
+    private fun showChapterTranslation(title: String, sections: List<SavedChapterTranslation.Section>,
+        inputTokens: Int, outputTokens: Int, saved: Boolean) {
         val text = TextView(this).apply {
-            this.text = content.toString()
             textSize = 16f
             setTextIsSelectable(true)
             setPadding(20.dp, 12.dp, 20.dp, 12.dp)
         }
-        AlertDialog.Builder(this)
+        val scroll = ScrollView(this).apply { addView(text) }
+        fun render(compare: Boolean) {
+            val content = StringBuilder()
+            sections.forEachIndexed { index, section ->
+                if (compare) content.append(index + 1).append(" · 원문\n")
+                    .append(section.source.trim()).append("\n\n")
+                content.append(index + 1).append(" · 한국어 · AI 번역\n")
+                    .append(section.translation).append("\n\n")
+            }
+            val peakEstimate = (inputTokens * 0.30 + outputTokens * 1.20) / 1_000_000.0
+            content.append(getString(R.string.deepseek_chapter_usage, inputTokens, outputTokens, peakEstimate))
+            content.append("\n").append(getString(if (saved) R.string.saved_chapter_translation_saved
+                else R.string.saved_chapter_translation_failed))
+            text.text = content.toString()
+            scroll.scrollTo(0, 0)
+        }
+        var comparing = false
+        render(comparing)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(title)
-            .setView(ScrollView(this).apply { addView(text) })
+            .setView(scroll)
+            .setNeutralButton(R.string.saved_chapter_translation_compare, null)
             .setPositiveButton(android.R.string.ok, null)
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                comparing = !comparing
+                render(comparing)
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(if (comparing)
+                    R.string.saved_chapter_translation_only else R.string.saved_chapter_translation_compare)
+            }
+        }
+        dialog.show()
     }
 
     private fun showDeepSeekChapterFailure(error: Throwable) {

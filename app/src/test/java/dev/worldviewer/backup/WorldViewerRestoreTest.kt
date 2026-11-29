@@ -14,6 +14,8 @@ import dev.worldviewer.reader.ReadingPosition
 import dev.worldviewer.reader.ReadingPositionStore
 import dev.worldviewer.reader.ReaderStylePreferences
 import dev.worldviewer.reader.ReaderStyleStore
+import dev.worldviewer.reader.SavedChapterTranslation
+import dev.worldviewer.reader.SavedChapterTranslationStore
 import dev.worldviewer.reader.ReadingTimeKey
 import dev.worldviewer.reader.ReadingTimeStore
 import dev.worldviewer.reader.UserAnnotation
@@ -33,6 +35,21 @@ import java.security.MessageDigest
 class WorldViewerRestoreTest {
     @get:Rule
     val temporary = TemporaryFolder()
+
+    @Test
+    fun `saved chapter translation survives backup restore without original book`() {
+        val source = temporary.newFolder("chapter-translation-source")
+        val document = "a".repeat(64)
+        val chapter = SavedChapterTranslation(document, 10, 12, "第一章", 100L, 12, 20,
+            listOf(SavedChapterTranslation.Section("天地", "천지")))
+        SavedChapterTranslationStore(File(source, "chapter-translations")).save(chapter)
+        val archive = temporary.newFile("chapter-translation.wvb")
+        val preview = WorldViewerBackup(source).create(archive, false, 1)
+        assertTrue(preview.entries.any { it.category == BackupCategory.CHAPTER_TRANSLATION })
+        val target = temporary.newFolder("chapter-translation-target")
+        WorldViewerRestore(target).restore(archive, RestoreConflictPolicy.REPLACE_EXISTING)
+        assertEquals(listOf(chapter), SavedChapterTranslationStore(File(target, "chapter-translations")).list(document))
+    }
 
     @Test
     fun `Azure usage record survives backup restore and conflict policy`() {
@@ -58,7 +75,8 @@ class WorldViewerRestoreTest {
     @Test
     fun `reading controls survive backup restore and respect existing settings`() {
         val source = temporary.newFolder("volume-source")
-        val sourceSettings = ReaderStylePreferences(volumeKeysTurnPages = true, animatePageTurns = true)
+        val sourceSettings = ReaderStylePreferences(volumeKeysTurnPages = true, animatePageTurns = true,
+            topTapPercent = 20, bottomTapPercent = 30)
         ReaderStyleStore(File(source, "reader-styles")).save(sourceSettings)
         val archive = temporary.newFile("volume-restore.wvb")
         WorldViewerBackup(source).create(archive, includeOriginalTexts = false, createdAtEpochMillis = 1)

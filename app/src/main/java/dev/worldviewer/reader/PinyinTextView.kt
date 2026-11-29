@@ -101,7 +101,8 @@ class PinyinTextView(context: Context) : TextView(context) {
         }
         val rightLimit = totalPaddingLeft + textLayout.width.toFloat()
         layoutMeaningAnchors(anchors, totalPaddingLeft.toFloat(), rightLimit).forEach { placement ->
-            val visible = TextUtils.ellipsize(placement.label, meaningPaint, rightLimit - placement.x,
+            if (placement.width <= 0f) return@forEach
+            val visible = TextUtils.ellipsize(placement.label, meaningPaint, placement.width,
                 TextUtils.TruncateAt.END)
             val sourceBaseline = totalPaddingTop + textLayout.getLineBaseline(placement.line)
             val meaningBaseline = sourceBaseline + paint.fontMetrics.descent + gap -

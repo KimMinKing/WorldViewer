@@ -311,7 +311,8 @@ class TextBlockAdapter(
             when (val view = itemView) {
                 is PinyinTextView -> {
                     view.text = block.displayText(selection, highlights, savedMeanings, readerStyle,
-                        view.paint.fontMetricsInt.descent, (view.paint.textSize * 0.9f).toInt())
+                        view.paint.fontMetricsInt.descent, (view.paint.textSize * 0.9f).toInt(),
+                        view.paint, maxOf(12f * view.resources.displayMetrics.scaledDensity, view.paint.textSize * 0.60f))
                     view.bindRuby(
                         blockStartUtf16 = block.startUtf16,
                         readings = readings,
@@ -333,6 +334,8 @@ class TextBlockAdapter(
             readerStyle: ReaderStyle,
             baseDescentPx: Int,
             meaningReservePx: Int,
+            sourcePaint: android.text.TextPaint? = null,
+            meaningTextSizePx: Float = 0f,
         ): CharSequence = SpannableString(text).apply {
             if (readerStyle.showSavedMeaningMarks) savedMeanings.forEach { meaningRange ->
                 if (meaningRange.endUtf16 > startUtf16 && meaningRange.startUtf16 < endUtf16) {
@@ -343,7 +346,10 @@ class TextBlockAdapter(
                     if (meaningRange.label != null && meaningReservePx > 0 && meaningRange.startUtf16 in startUtf16 until endUtf16) {
                         val anchorEnd = (localStart + Character.charCount(text.codePointAt(localStart)))
                             .coerceAtMost(text.length)
-                        setSpan(MeaningLineHeightSpan(baseDescentPx, meaningReservePx), localStart, anchorEnd,
+                        val paint = requireNotNull(sourcePaint)
+                        val labelPaint = android.text.TextPaint(paint).apply { textSize = meaningTextSizePx }
+                        setSpan(MeaningLineHeightSpan(baseDescentPx, meaningReservePx, paint,
+                            labelPaint.measureText(meaningRange.label)), localStart, anchorEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
                 }
@@ -374,14 +380,23 @@ class TextBlockAdapter(
     private class MeaningLineHeightSpan(
         private val baseDescentPx: Int,
         private val reservePx: Int,
+        private val sourcePaint: android.text.TextPaint,
+        private val labelWidth: Float,
     ) : LineHeightSpan {
         override fun chooseHeight(
             text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int,
             fm: android.graphics.Paint.FontMetricsInt,
         ) {
-            val count = (text as? Spanned)?.getSpans(start, end, MeaningLineHeightSpan::class.java)
-                ?.count { text.getSpanStart(it) in start until end } ?: 1
-            fm.descent = maxOf(fm.descent, baseDescentPx + reservePx * count)
+            val spanned = text as? Spanned
+            val spans = spanned?.getSpans(start, end, MeaningLineHeightSpan::class.java)
+                ?.filter { spanned.getSpanStart(it) in start until end }.orEmpty()
+            val anchors = spans.map { span ->
+                val offset = spanned!!.getSpanStart(span)
+                MeaningAnchor(0, sourcePaint.measureText(text, start, offset), "", span.labelWidth)
+            }
+            val lanes = layoutMeaningAnchors(anchors, 0f, Float.MAX_VALUE)
+                .maxOfOrNull { it.lane + 1 } ?: 1
+            fm.descent = maxOf(fm.descent, baseDescentPx + reservePx * lanes)
             fm.bottom = maxOf(fm.bottom, fm.descent)
         }
     }

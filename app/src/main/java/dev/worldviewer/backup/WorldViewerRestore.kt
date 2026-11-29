@@ -327,6 +327,9 @@ class WorldViewerRestore(
                         checkNotNull(EpubPublicationStore(File(staging, "epub-publications")).load(document))
                     }
                     BackupCategory.BOOK_COVER -> Unit
+                    BackupCategory.CHAPTER_TRANSLATION ->
+                        dev.worldviewer.reader.SavedChapterTranslationStore(File(staging, "chapter-translations"))
+                            .load(File(staging, entry.relativePath))
                 }
             }
             validateMetadataOriginal(staging, appliedPaths)

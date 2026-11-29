@@ -8,22 +8,26 @@ data class SavedMeaningDisplay(
 
 data class MeaningAnchor(val line: Int, val sourceX: Float, val label: String, val width: Float)
 
-data class MeaningPlacement(val line: Int, val x: Float, val lane: Int, val label: String)
+data class MeaningPlacement(val line: Int, val x: Float, val width: Float, val lane: Int, val label: String)
 
-/** Give nearby meanings separate lines and keep a word at the right edge visible. */
+/** Reuse a lane whenever labels on the same source line do not overlap. */
 fun layoutMeaningAnchors(anchors: List<MeaningAnchor>, left: Float, right: Float): List<MeaningPlacement> {
-    val lineLanes = mutableMapOf<Int, Int>()
-    return anchors.map { anchor ->
-        val lane = lineLanes.getOrDefault(anchor.line, 0)
-        lineLanes[anchor.line] = lane + 1
-        val visibleWidth = anchor.width.coerceIn(0f, (right - left).coerceAtLeast(0f))
-        MeaningPlacement(
-            line = anchor.line,
-            x = anchor.sourceX.coerceIn(left, right - visibleWidth),
-            lane = lane,
-            label = anchor.label,
-        )
+    val placements = arrayOfNulls<MeaningPlacement>(anchors.size)
+    anchors.withIndex().groupBy { it.value.line }.values.forEach { sameLine ->
+        val ordered = sameLine.sortedBy { it.value.sourceX }
+        val laneEnds = mutableListOf<Float>()
+        ordered.forEach { indexed ->
+            val x = indexed.value.sourceX.coerceIn(left, right)
+            val width = indexed.value.width.coerceIn(0f, (right - x).coerceAtLeast(0f))
+            val lane = laneEnds.indexOfFirst { it + 4f <= x }.takeIf { it >= 0 } ?: laneEnds.size
+            if (lane == laneEnds.size) laneEnds.add(x + width) else laneEnds[lane] = x + width
+            placements[indexed.index] = MeaningPlacement(
+                indexed.value.line, x, width, lane,
+                indexed.value.label,
+            )
+        }
     }
+    return placements.filterNotNull()
 }
 
 private val MEANING_WHITESPACE = Regex("\\s+")

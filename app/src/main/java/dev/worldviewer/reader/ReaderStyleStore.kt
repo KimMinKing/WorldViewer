@@ -69,6 +69,8 @@ data class ReaderStylePreferences(
     val bookStyles: Map<String, ReaderStyle> = emptyMap(),
     val volumeKeysTurnPages: Boolean = false,
     val animatePageTurns: Boolean = false,
+    val topTapPercent: Int = 40,
+    val bottomTapPercent: Int = 40,
 ) {
     fun resolved(bookId: String?): ReaderStyle = bookId?.let(bookStyles::get) ?: defaultStyle
 }
@@ -93,6 +95,8 @@ class ReaderStyleStore(private val directory: File) {
                 bookStyles = entries.toMap(),
                 volumeKeysTurnPages = if (version >= 4) input.readBoolean() else false,
                 animatePageTurns = if (version >= 5) input.readBoolean() else false,
+                topTapPercent = if (version >= 6) input.readInt() else 40,
+                bottomTapPercent = if (version >= 6) input.readInt() else 40,
             ).also(::validate)
             input.requirePersistentRecordEnd("독서 스타일 정보")
             preferences
@@ -173,6 +177,8 @@ class ReaderStyleStore(private val directory: File) {
         }
         output.writeBoolean(preferences.volumeKeysTurnPages)
         output.writeBoolean(preferences.animatePageTurns)
+        output.writeInt(preferences.topTapPercent)
+        output.writeInt(preferences.bottomTapPercent)
     }
 
     private fun DataInputStream.readStyle(version: Int): ReaderStyle = ReaderStyle(
@@ -197,6 +203,10 @@ class ReaderStyleStore(private val directory: File) {
     }
 
     private fun validate(preferences: ReaderStylePreferences) {
+        if (preferences.topTapPercent !in 0..90 || preferences.bottomTapPercent !in 0..90 ||
+            preferences.topTapPercent + preferences.bottomTapPercent > 90) {
+            throw TxtImportException("화면 넘김 터치 영역 값이 올바르지 않습니다.")
+        }
         if (preferences.bookStyles.size > MAX_BOOKS) {
             throw TxtImportException("책별 스타일이 너무 많습니다.")
         }
@@ -221,7 +231,7 @@ class ReaderStyleStore(private val directory: File) {
     companion object {
         const val FILE_NAME = "reader-styles.bin"
         private const val MAGIC = 0x57565354
-        private const val VERSION = 5
+        private const val VERSION = 6
         private const val MAX_BOOKS = 10_000
         private val SHA256 = Regex("[0-9a-f]{64}")
     }

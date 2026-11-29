@@ -31,6 +31,7 @@ enum class BackupCategory {
     BOOK_COVER,
     READER_FONT,
     AZURE_USAGE,
+    CHAPTER_TRANSLATION,
 }
 
 data class BackupEntry(
@@ -187,6 +188,7 @@ class WorldViewerBackup(
             addMatching("manual-chapters", CHAPTER_FILE, BackupCategory.MANUAL_CHAPTER)
             addMatching("epub-publications", EPUB_PUBLICATION_FILE, BackupCategory.EPUB_PUBLICATION)
             addMatching("book-covers", BOOK_COVER_FILE, BackupCategory.BOOK_COVER)
+            addMatching("chapter-translations", CHAPTER_TRANSLATION_FILE, BackupCategory.CHAPTER_TRANSLATION)
             if (includeOriginalTexts) {
                 addMatching("imports", ORIGINAL_FILE, BackupCategory.ORIGINAL_TEXT)
                 addMatching("epub-sources", EPUB_SOURCE_FILE, BackupCategory.EPUB_SOURCE)
@@ -314,6 +316,8 @@ class WorldViewerBackup(
             BackupCategory.EPUB_PUBLICATION
         path.startsWith("book-covers/") && BOOK_COVER_FILE.matches(path.substringAfter('/')) ->
             BackupCategory.BOOK_COVER
+        path.startsWith("chapter-translations/") && CHAPTER_TRANSLATION_FILE.matches(path.substringAfter('/')) ->
+            BackupCategory.CHAPTER_TRANSLATION
         else -> null
     }
 
@@ -385,5 +389,6 @@ class WorldViewerBackup(
         val EPUB_SOURCE_FILE = Regex("[0-9a-f]{64}\\.epub")
         val EPUB_PUBLICATION_FILE = Regex("[0-9a-f]{64}\\.epubmeta")
         val BOOK_COVER_FILE = Regex("[0-9a-f]{64}\\.cover")
+        val CHAPTER_TRANSLATION_FILE = Regex("[0-9a-f]{64}-[0-9]+-[0-9a-f-]{36}\\.translation")
     }
 }

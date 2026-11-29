@@ -68,7 +68,7 @@ class ReaderStyleStoreTest {
         store.save(requireNotNull(legacy))
         DataInputStream(file.inputStream()).use { input ->
             assertEquals(0x57565354, input.readInt())
-            assertEquals(5, input.readInt())
+            assertEquals(6, input.readInt())
         }
         assertEquals(legacy, store.load())
     }
@@ -98,7 +98,7 @@ class ReaderStyleStoreTest {
         assertTrue(requireNotNull(store.load()).volumeKeysTurnPages)
         DataInputStream(file.inputStream()).use { input ->
             assertEquals(0x57565354, input.readInt())
-            assertEquals(5, input.readInt())
+            assertEquals(6, input.readInt())
         }
     }
 
@@ -130,8 +130,36 @@ class ReaderStyleStoreTest {
         assertTrue(requireNotNull(store.load()).animatePageTurns)
         DataInputStream(file.inputStream()).use { input ->
             assertEquals(0x57565354, input.readInt())
-            assertEquals(5, input.readInt())
+            assertEquals(6, input.readInt())
         }
+    }
+
+    @Test
+    fun `version five keeps default tap zones and version six saves custom zones`() {
+        val directory = Files.createTempDirectory("worldviewer-style-v5").toFile()
+        val file = directory.resolve(ReaderStyleStore.FILE_NAME)
+        DataOutputStream(file.outputStream()).use { output ->
+            output.writeInt(0x57565354)
+            output.writeInt(5)
+            output.writeInt(19)
+            output.writeInt(115)
+            output.writeUTF("LIGHT")
+            output.writeInt(0)
+            output.writeInt(0)
+            output.writeBoolean(true)
+            output.writeInt(0)
+            output.writeBoolean(false)
+            output.writeBoolean(true)
+        }
+        val store = ReaderStyleStore(directory)
+        val oldBytes = file.readBytes()
+        val old = requireNotNull(store.load())
+        assertEquals(40, old.topTapPercent)
+        assertEquals(40, old.bottomTapPercent)
+        assertTrue(oldBytes.contentEquals(file.readBytes()))
+        store.save(old.copy(topTapPercent = 20, bottomTapPercent = 30))
+        assertEquals(20, store.load()?.topTapPercent)
+        assertEquals(30, store.load()?.bottomTapPercent)
     }
 
     @Test

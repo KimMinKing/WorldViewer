@@ -35,7 +35,7 @@ class SavedMeaningDisplayTest {
     }
 
     @Test
-    fun `nearby saved meanings all receive lanes and right edge words stay visible`() {
+    fun `nearby saved meanings share a line without overlapping`() {
         val placements = layoutMeaningAnchors(
             listOf(
                 MeaningAnchor(0, 10f, "첫 뜻", 45f),
@@ -47,9 +47,17 @@ class SavedMeaningDisplayTest {
             right = 100f,
         )
 
-        assertEquals(listOf(0, 1, 2, 0), placements.map(MeaningPlacement::lane))
-        assertEquals(listOf(10f, 12f, 60f, 15f), placements.map(MeaningPlacement::x))
+        assertEquals(listOf(10f, 12f, 98f, 15f), placements.map(MeaningPlacement::x))
+        assertEquals(listOf(45f, 80f, 2f, 45f), placements.map(MeaningPlacement::width))
+        assertEquals(listOf(0, 1, 0, 0), placements.map(MeaningPlacement::lane))
         assertEquals(4, placements.size)
+    }
+
+    @Test
+    fun `separated words on one source line use one meaning lane`() {
+        val placements = layoutMeaningAnchors(listOf(
+            MeaningAnchor(0, 10f, "하늘", 20f), MeaningAnchor(0, 50f, "땅", 20f)), 0f, 100f)
+        assertEquals(listOf(0, 0), placements.map(MeaningPlacement::lane))
     }
 
     private fun meaning(number: Int, source: String, definition: String, start: Int, end: Int) = UserMeaning(
