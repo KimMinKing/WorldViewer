@@ -177,6 +177,9 @@
     <string name="reader_tools">도구</string>
     <string name="deepseek_chapter_title">현재 회차 AI 번역 (DeepSeek)</string>
     <string name="saved_chapter_translations">저장한 회차 번역</string>
+    <string name="reader_translation_show">번역 켜기</string>
+    <string name="reader_translation_hide">번역 끄기</string>
+    <string name="reader_translation_missing">현재 위치에 저장된 회차 번역이 없습니다.</string>
     <string name="saved_chapter_translation_empty">이 책에 저장한 회차 번역이 없습니다. 이전 버전에서 확인창을 닫은 결과는 복구할 수 없습니다.</string>
     <string name="saved_chapter_translation_only">번역문만</string>
     <string name="saved_chapter_translation_compare">원문과 대조</string>

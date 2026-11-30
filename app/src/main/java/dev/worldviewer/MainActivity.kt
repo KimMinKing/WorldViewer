@@ -84,6 +84,7 @@ import dev.worldviewer.reader.AutomaticChapter
 import dev.worldviewer.reader.AutomaticChapterDetector
 import dev.worldviewer.reader.ChapterTranslationRangeSelector
 import dev.worldviewer.reader.ChapterTranslationRange
+import dev.worldviewer.reader.ChapterTranslationDecoration
 import dev.worldviewer.reader.SavedChapterTranslation
 import dev.worldviewer.reader.SavedChapterTranslationStore
 import dev.worldviewer.reader.BlockRenderer
@@ -249,6 +250,9 @@ class MainActivity : Activity() {
     private var pinyinCoordinator: PinyinBlockCoordinator? = null
     private var selectionGestureController: SelectionGestureController? = null
     private var pinyinMode = PinyinDisplayMode.ORIGINAL
+    private var inlineChapterTranslation: SavedChapterTranslation? = null
+    private var chapterTranslationDecoration: ChapterTranslationDecoration? = null
+    private lateinit var translationButton: Button
     private var anchorRestoreGeneration = 0L
     private var retainedReaderAnchor: ReaderAnchor? = null
     private val pagePositionSave = Runnable { persistReadingPosition() }
@@ -559,6 +563,11 @@ class MainActivity : Activity() {
             textSize = 12f
             setOnClickListener { showPinyinMenu() }
         }
+        translationButton = Button(this).apply {
+            text = getString(R.string.reader_translation_show)
+            textSize = 12f
+            setOnClickListener { toggleInlineChapterTranslation() }
+        }
         searchButton = Button(this).apply {
             text = getString(R.string.search)
             textSize = 12f
@@ -574,7 +583,7 @@ class MainActivity : Activity() {
             contentDescription = getString(R.string.reader_tools_description)
             setOnClickListener { showReaderTools() }
         }
-        val menuButtons = listOf(pinyinButton, tableOfContentsButton, searchButton, styleButton, toolsButton)
+        val menuButtons = listOf(pinyinButton, translationButton, tableOfContentsButton, searchButton, styleButton, toolsButton)
         if (compactControls) {
             menuButtons.chunked(3).forEach { buttons ->
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1002,6 +1011,10 @@ class MainActivity : Activity() {
                 syncReadingTimer()
                 textBlockAdapter = adapter
                 reader.adapter = adapter
+                chapterTranslationDecoration?.let(reader::removeItemDecoration)
+                chapterTranslationDecoration = ChapterTranslationDecoration(adapter).also(reader::addItemDecoration)
+                inlineChapterTranslation = null
+                translationButton.text = getString(R.string.reader_translation_show)
                 adapter.setPinyinMode(pinyinMode)
                 adapter.restorePinyinOverrides(restoredPinyinOverrides(savedInstanceState))
                 val documentLength = recent?.utf16Length ?: sourceText.length
@@ -2658,12 +2671,55 @@ class MainActivity : Activity() {
         val zoneLabel = TextView(this)
         val topSlider = SeekBar(this).apply { max = 90; progress = topTapPercent }
         val bottomSlider = SeekBar(this).apply { max = 90; progress = bottomTapPercent }
+        val readerZoneOverlay = object : android.graphics.drawable.Drawable() {
+            private val fill = android.graphics.Paint()
+            override fun draw(canvas: android.graphics.Canvas) {
+                val topEnd = bounds.height() * topSlider.progress / 100f
+                val bottomStart = bounds.height() * (100 - bottomSlider.progress) / 100f
+                fill.color = Color.argb(90, 42, 101, 178)
+                canvas.drawRect(0f, 0f, bounds.width().toFloat(), topEnd, fill)
+                fill.color = Color.argb(65, 130, 130, 130)
+                canvas.drawRect(0f, topEnd, bounds.width().toFloat(), bottomStart, fill)
+                fill.color = Color.argb(90, 29, 135, 96)
+                canvas.drawRect(0f, bottomStart, bounds.width().toFloat(), bounds.height().toFloat(), fill)
+            }
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+            @Suppress("DEPRECATION")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        }
+        val zonePreview = object : View(this) {
+            private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val topEnd = height * topSlider.progress / 100f
+                val bottomStart = height * (100 - bottomSlider.progress) / 100f
+                fill.color = Color.argb(170, 42, 101, 178)
+                canvas.drawRect(0f, 0f, width.toFloat(), topEnd, fill)
+                fill.color = Color.argb(120, 100, 100, 100)
+                canvas.drawRect(0f, topEnd, width.toFloat(), bottomStart, fill)
+                fill.color = Color.argb(170, 29, 135, 96)
+                canvas.drawRect(0f, bottomStart, width.toFloat(), height.toFloat(), fill)
+                fill.color = Color.WHITE
+                fill.textSize = 16.dp.toFloat()
+                fill.textAlign = android.graphics.Paint.Align.CENTER
+                canvas.drawText("이전 ${topSlider.progress}%", width / 2f, topEnd / 2f + 6.dp, fill)
+                canvas.drawText("메뉴 ${100 - topSlider.progress - bottomSlider.progress}%", width / 2f,
+                    (topEnd + bottomStart) / 2f + 6.dp, fill)
+                canvas.drawText("다음 ${bottomSlider.progress}%", width / 2f,
+                    (bottomStart + height) / 2f + 6.dp, fill)
+            }
+        }.apply { minimumHeight = 220.dp }
         container.addView(zoneLabel)
+        container.addView(zonePreview, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 220.dp))
         container.addView(topSlider)
         container.addView(bottomSlider)
         fun updateZoneLabel() {
             zoneLabel.text = getString(R.string.reader_tap_zone_sizes,
                 topSlider.progress, 100 - topSlider.progress - bottomSlider.progress, bottomSlider.progress)
+            zonePreview.invalidate()
+            readerZoneOverlay.invalidateSelf()
         }
         val zoneListener = object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
@@ -2679,7 +2735,7 @@ class MainActivity : Activity() {
         topSlider.setOnSeekBarChangeListener(zoneListener)
         bottomSlider.setOnSeekBarChangeListener(zoneListener)
         updateZoneLabel()
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.reader_page_turn_settings)
             .setView(ScrollView(this).apply { addView(container) })
             .setPositiveButton(R.string.reader_style_save) { _, _ ->
@@ -2704,7 +2760,13 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create()
+        if (::reader.isInitialized) {
+            readerZoneOverlay.setBounds(0, 0, reader.width, reader.height)
+            reader.overlay.add(readerZoneOverlay)
+            dialog.setOnDismissListener { reader.overlay.remove(readerZoneOverlay) }
+        }
+        dialog.show()
     }
 
     private fun saveReaderStyle(
@@ -3394,6 +3456,46 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun toggleInlineChapterTranslation() {
+        if (inlineChapterTranslation != null) {
+            preserveReaderAnchor {
+                inlineChapterTranslation = null
+                chapterTranslationDecoration?.show(null)
+                reader.invalidateItemDecorations()
+            }
+            translationButton.text = getString(R.string.reader_translation_show)
+            return
+        }
+        val documentId = currentDocumentSha256 ?: return
+        val offset = captureReaderAnchor()?.globalUtf16 ?: return
+        blockExecutor.execute {
+            val result = runCatching {
+                savedChapterTranslationStore().listSummaries(documentId).firstNotNullOfOrNull { summary ->
+                    savedChapterTranslationStore().load(summary.file).takeIf { offset in it.startUtf16 until it.endUtf16 }
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed || currentDocumentSha256 != documentId) return@runOnUiThread
+                result.onSuccess { translation ->
+                    if (translation == null) {
+                        Toast.makeText(this, R.string.reader_translation_missing, Toast.LENGTH_LONG).show()
+                    } else {
+                        showInlineChapterTranslation(translation)
+                    }
+                }.onFailure(::showDeepSeekChapterFailure)
+            }
+        }
+    }
+
+    private fun showInlineChapterTranslation(translation: SavedChapterTranslation) {
+        preserveReaderAnchor {
+            inlineChapterTranslation = translation
+            chapterTranslationDecoration?.show(translation)
+            reader.invalidateItemDecorations()
+        }
+        translationButton.text = getString(R.string.reader_translation_hide)
+    }
+
     private fun showDeepSeekChapter() {
         val documentId = currentDocumentSha256 ?: return
         val offset = captureReaderAnchor()?.globalUtf16 ?: return
@@ -3519,7 +3621,7 @@ class MainActivity : Activity() {
             if (generation != chapterTranslationGeneration) return@execute
             val stored = result.getOrNull()?.let { translated ->
                 runCatching {
-                    savedChapterTranslationStore().save(SavedChapterTranslation(
+                    val chapter = SavedChapterTranslation(
                         documentSha256 = requireNotNull(documentId),
                         startUtf16 = range.startUtf16,
                         endUtf16 = range.endUtf16,
@@ -3528,7 +3630,9 @@ class MainActivity : Activity() {
                         inputTokens = translated.inputTokens,
                         outputTokens = translated.outputTokens,
                         sections = translated.sections.map { SavedChapterTranslation.Section(it.source, it.translation) },
-                    ))
+                    )
+                    savedChapterTranslationStore().save(chapter)
+                    chapter
                 }
             }
             runOnUiThread {
@@ -3537,6 +3641,7 @@ class MainActivity : Activity() {
                 chapterTranslationDialog = null
                 activeChapterTranslator = null
                 result.onSuccess { translated ->
+                    stored?.getOrNull()?.let(::showInlineChapterTranslation)
                     showDeepSeekChapterResult(range.title, translated, stored?.isSuccess == true)
                 }
                     .onFailure(::showDeepSeekChapterFailure)
