@@ -36,6 +36,7 @@ class TextBlockAdapter(
     private var pinyinByPosition: Map<Int, List<PinyinReading>> = emptyMap()
     private val pinyinOverrides = mutableMapOf<Int, String>()
     private var customTypeface: Typeface? = null
+    var onBlockLoaded: (() -> Unit)? = null
 
     init {
         setHasStableIds(true)
@@ -59,15 +60,14 @@ class TextBlockAdapter(
         }
         val density = parent.resources.displayMetrics.density
         val horizontal = (20 * density).toInt()
-        val top = (4 * density).toInt()
         val bottom = (4 * density).toInt()
         val textView = PinyinTextView(parent.context).apply {
+            setPadding(horizontal, 0, horizontal, bottom)
             applyReaderStyle(readerStyle, density)
             typeface = customTypeface ?: Typeface.DEFAULT
             includeFontPadding = true
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-            setPadding(horizontal, top, horizontal, bottom)
             layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -141,7 +141,10 @@ class TextBlockAdapter(
         return block.text.substring(start, end)
     }
 
-    fun close() = blockSource.close()
+    fun close() {
+        onBlockLoaded = null
+        blockSource.close()
+    }
 
     fun hitSamples(view: View): List<HitSample> = when (view) {
         is TextView -> view.layout?.let {
@@ -260,11 +263,17 @@ class TextBlockAdapter(
         val indexed = blockSource as? IndexedTextBlockSource
         if (indexed != null) {
             indexed.prefetch(position) { loaded ->
-                if (loaded in 0 until itemCount) notifyItemChanged(loaded, BLOCK_PAYLOAD)
+                if (loaded in 0 until itemCount) {
+                    notifyItemChanged(loaded, BLOCK_PAYLOAD)
+                    onBlockLoaded?.invoke()
+                }
             }
         } else {
             blockSource.requestBlock(position) { loaded ->
-                if (loaded in 0 until itemCount) notifyItemChanged(loaded, BLOCK_PAYLOAD)
+                if (loaded in 0 until itemCount) {
+                    notifyItemChanged(loaded, BLOCK_PAYLOAD)
+                    onBlockLoaded?.invoke()
+                }
             }
         }
     }
@@ -419,8 +428,15 @@ class TextBlockAdapter(
 private fun TextView.applyReaderStyle(style: ReaderStyle, density: Float) {
     setTextColor(style.textColor())
     textSize = style.fontSizeSp.toFloat()
-    // Keep ruby reserve in original mode too, so toggling pinyin does not move source lines.
-    setLineSpacing(10 * density, style.lineSpacingPercent / 100f)
+    // Ruby is drawn above the source glyphs. Reserve a lane that grows with the font.
+    val rubyReserve = maxOf(18 * density, paint.textSize * 0.65f)
+    if (this is PinyinTextView) {
+        if (paddingTop != rubyReserve.toInt()) {
+            setPadding(paddingLeft, rubyReserve.toInt(), paddingRight, paddingBottom)
+        }
+    }
+    // Keep the reserve in original mode too, so toggling pinyin does not move source lines.
+    setLineSpacing(maxOf(10 * density, rubyReserve), style.lineSpacingPercent / 100f)
 }
 
 internal fun ReaderStyle.textColor(): Int = resolvedTextColor()

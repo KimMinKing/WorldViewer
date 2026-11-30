@@ -290,7 +290,6 @@ class MainActivity : Activity() {
 
     private val pinyinScrollListener = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-            pendingPinyinReadings = null
             requestVisiblePinyin()
         }
 
@@ -1068,6 +1067,9 @@ class MainActivity : Activity() {
                             }
                         },
                     )
+                    adapter.onBlockLoaded = {
+                        if (pinyinMode != PinyinDisplayMode.ORIGINAL) reader.post { requestVisiblePinyin() }
+                    }
                     reader.addOnScrollListener(pinyinScrollListener)
                 }
                 val savedReadingAnchor = recent?.savedPosition

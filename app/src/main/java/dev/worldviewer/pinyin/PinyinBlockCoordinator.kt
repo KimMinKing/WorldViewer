@@ -30,6 +30,8 @@ class PinyinBlockCoordinator(
 
     private val generation = AtomicLong()
     private val cache = mutableMapOf<Int, List<PinyinReading>>()
+    private val pending = mutableSetOf<Int>()
+    private var retryWhenDone = false
 
     @Volatile
     private var activePositions: Set<Int> = emptySet()
@@ -41,20 +43,27 @@ class PinyinBlockCoordinator(
         }
         val requested = ((firstPosition - 1).coerceAtLeast(0)..(lastPosition + 1).coerceAtMost(blockCount - 1))
             .toSet()
-        if (requested == activePositions && requested.all(cache::containsKey)) return
-        val requestGeneration = generation.incrementAndGet()
-        activePositions = requested
-        val previousKeys = cache.keys.toSet()
-        cache.keys.retainAll(requested)
-        if (cache.keys != previousKeys) {
-            val retained = cache.toMap()
-            deliver {
-                if (generation.get() == requestGeneration) onUpdate(retained)
+        if (requested != activePositions) {
+            generation.incrementAndGet()
+            activePositions = requested
+            pending.clear()
+            retryWhenDone = false
+            val previousKeys = cache.keys.toSet()
+            cache.keys.retainAll(requested)
+            if (cache.keys != previousKeys) {
+                val requestGeneration = generation.get()
+                val retained = cache.toMap()
+                deliver {
+                    if (generation.get() == requestGeneration) onUpdate(retained)
+                }
             }
         }
 
-        val missing = requested.filterNot(cache::containsKey)
+        if (pending.isNotEmpty()) retryWhenDone = true
+        val missing = requested.filterNot { it in cache || it in pending }
         if (missing.isEmpty()) return
+        pending.addAll(missing)
+        val requestGeneration = generation.get()
         worker.execute {
             val converted = mutableMapOf<Int, List<PinyinReading>>()
             for (position in missing) {
@@ -64,8 +73,13 @@ class PinyinBlockCoordinator(
             }
             deliver {
                 if (generation.get() != requestGeneration) return@deliver
+                pending.removeAll(missing.toSet())
                 cache.putAll(converted.filterKeys(activePositions::contains))
                 onUpdate(cache.toMap())
+                if (pending.isEmpty() && retryWhenDone) {
+                    retryWhenDone = false
+                    requestVisible(firstPosition, lastPosition)
+                }
             }
         }
     }
@@ -73,6 +87,8 @@ class PinyinBlockCoordinator(
     fun clear() {
         generation.incrementAndGet()
         activePositions = emptySet()
+        pending.clear()
+        retryWhenDone = false
         cache.clear()
         onUpdate(emptyMap())
     }
@@ -80,6 +96,8 @@ class PinyinBlockCoordinator(
     override fun close() {
         generation.incrementAndGet()
         activePositions = emptySet()
+        pending.clear()
+        retryWhenDone = false
         cache.clear()
     }
 }

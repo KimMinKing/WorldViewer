@@ -24,6 +24,23 @@ class PinyinBlockCoordinatorTest {
     }
 
     @Test
+    fun `repeated request for same viewport keeps pending conversion`() {
+        val worker = ManualExecutor()
+        val delivery = ManualExecutor()
+        val converted = mutableListOf<Int>()
+        var latest = emptyMap<Int, List<PinyinReading>>()
+        val coordinator = coordinator(worker, delivery, converted) { latest = it }
+
+        coordinator.requestVisible(2, 3)
+        coordinator.requestVisible(2, 3)
+        worker.runAll()
+        delivery.runAll()
+
+        assertEquals(listOf(1, 2, 3, 4), converted.sorted())
+        assertEquals(setOf(1, 2, 3, 4), latest.keys)
+    }
+
+    @Test
     fun `stale queued work is skipped after a new viewport request`() {
         val worker = ManualExecutor()
         val delivery = ManualExecutor()
@@ -83,6 +100,33 @@ class PinyinBlockCoordinatorTest {
         coordinator.requestVisible(0, 0)
         worker.runAll()
         delivery.runAll()
+        assertEquals(setOf(0, 1), latest.keys)
+    }
+
+    @Test
+    fun `block loaded while conversion is pending is retried`() {
+        val worker = ManualExecutor()
+        val delivery = ManualExecutor()
+        val blocks = List(2) { index -> TextBlock(index.toLong(), index, index.toString()) }
+        var available = false
+        var latest = emptyMap<Int, List<PinyinReading>>()
+        val coordinator = PinyinBlockCoordinator(
+            blockCount = blocks.size,
+            blockAt = { position -> blocks[position].takeIf { available || position != 1 } },
+            worker = worker,
+            deliver = { action -> delivery.execute(Runnable(action)) },
+            convert = { block -> listOf(PinyinReading(0, 1, block.text, "p${block.id}")) },
+            onUpdate = { latest = it },
+        )
+
+        coordinator.requestVisible(0, 0)
+        worker.runAll()
+        available = true
+        coordinator.requestVisible(0, 0)
+        delivery.runAll()
+        worker.runAll()
+        delivery.runAll()
+
         assertEquals(setOf(0, 1), latest.keys)
     }
 
