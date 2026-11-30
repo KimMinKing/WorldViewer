@@ -38,8 +38,11 @@ class ChapterTranslationDecoration(private val adapter: TextBlockAdapter) : Recy
         if (position == RecyclerView.NO_POSITION) return
         val block = adapter.blockAtOrNull(position) ?: return
         val text = translation(block) ?: return
+        val paragraphGap = (view as? android.widget.TextView)?.let { source ->
+            (trailingLineBreakCount(block.text) * source.paint.fontSpacing * 0.82f).toInt()
+        } ?: 0
         outRect.bottom = layout(view, text, parent.width - parent.paddingLeft - parent.paddingRight).height +
-            (view.resources.displayMetrics.density * 20).toInt()
+            (view.resources.displayMetrics.density * 20).toInt() + paragraphGap
     }
 
     override fun onDrawOver(canvas: Canvas, parent: RecyclerView, state: RecyclerView.State) {

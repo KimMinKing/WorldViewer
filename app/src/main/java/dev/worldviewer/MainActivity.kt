@@ -3466,7 +3466,7 @@ class MainActivity : Activity() {
             preserveReaderAnchor {
                 inlineChapterTranslation = null
                 chapterTranslationDecoration?.show(null)
-                textBlockAdapter?.setInlineTranslationVisible(false)
+                textBlockAdapter?.setInlineChapterTranslation(null)
                 reader.invalidateItemDecorations()
             }
             translationButton.text = getString(R.string.reader_translation_show)
@@ -3506,7 +3506,7 @@ class MainActivity : Activity() {
         preserveReaderAnchor {
             inlineChapterTranslation = translation
             chapterTranslationDecoration?.show(translation)
-            textBlockAdapter?.setInlineTranslationVisible(true)
+            textBlockAdapter?.setInlineChapterTranslation(translation)
             reader.invalidateItemDecorations()
         }
         translationButton.text = getString(R.string.reader_translation_hide)

@@ -30,7 +30,7 @@ class TextBlockAdapter(
     private var selection: SelectionRange? = null
     private var highlights: List<SelectionRange> = emptyList()
     private var savedMeanings: List<SavedMeaningDisplay> = emptyList()
-    private var inlineTranslationVisible = false
+    private var inlineChapterTranslation: SavedChapterTranslation? = null
     private var completedPinyinSelection: SelectionRange? = null
     private var pinyinMode = PinyinDisplayMode.ORIGINAL
     private var pinyinByPosition: Map<Int, List<PinyinReading>> = emptyMap()
@@ -85,11 +85,14 @@ class TextBlockAdapter(
             requestBlockAndNeighbors(position)
             return
         }
-        val blockMeanings = (if (inlineTranslationVisible) emptyList() else savedMeanings).filter {
+        val blockMeanings = (if (inlineChapterTranslation != null) emptyList() else savedMeanings).filter {
             it.startUtf16 < block.endUtf16 && it.endUtf16 > block.startUtf16
         }
+        val visibleText = visibleSourceText(block,
+            chapterTranslationForBlock(inlineChapterTranslation, block) != null)
+        val displayBlock = if (visibleText.length == block.text.length) block else block.copy(text = visibleText)
         holder.bind(
-            block,
+            displayBlock,
             selection,
             highlights,
             blockMeanings,
@@ -191,9 +194,9 @@ class TextBlockAdapter(
         notifyItemRangeChanged(0, itemCount, SELECTION_PAYLOAD)
     }
 
-    fun setInlineTranslationVisible(visible: Boolean) {
-        if (inlineTranslationVisible == visible) return
-        inlineTranslationVisible = visible
+    fun setInlineChapterTranslation(translation: SavedChapterTranslation?) {
+        if (inlineChapterTranslation == translation) return
+        inlineChapterTranslation = translation
         notifyItemRangeChanged(0, itemCount, SELECTION_PAYLOAD)
     }
 
@@ -423,6 +426,20 @@ class TextBlockAdapter(
         const val BLOCK_PAYLOAD = "block"
         const val STYLE_PAYLOAD = "style"
     }
+}
+
+/** The stored source keeps its breaks; only the inline reading view moves them after Korean. */
+internal fun visibleSourceText(block: TextBlock, followedByTranslation: Boolean): String =
+    if (followedByTranslation) block.text.trimEnd('\r', '\n') else block.text
+
+internal fun trailingLineBreakCount(text: String): Int {
+    var count = 0
+    var index = text.length - 1
+    while (index >= 0 && (text[index] == '\r' || text[index] == '\n')) {
+        if (text[index] == '\n' || index == text.length - 1 || text[index + 1] != '\n') count++
+        index--
+    }
+    return count
 }
 
 private fun TextView.applyReaderStyle(style: ReaderStyle, density: Float) {
