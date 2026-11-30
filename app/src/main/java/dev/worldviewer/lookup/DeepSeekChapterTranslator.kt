@@ -2,6 +2,7 @@ package dev.worldviewer.lookup
 
 import org.json.JSONArray
 import org.json.JSONObject
+import dev.worldviewer.reader.SentenceBoundary
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -21,6 +22,20 @@ class DeepSeekChapterTranslator(private val transport: ((String, String) -> Stri
         check(!cancelled) { "번역을 취소했습니다." }
         require(apiKey.isNotBlank()) { "DeepSeek API 키가 필요합니다." }
         val parts = sections(source)
+        val paired = ArrayList<Section>(parts.size)
+        var inputTokens = 0
+        var outputTokens = 0
+        parts.chunked(MAX_REQUEST_SECTIONS).forEach { batch ->
+            check(!cancelled) { "번역을 취소했습니다." }
+            val response = translateBatch(apiKey, batch)
+            paired += response.sections
+            inputTokens += response.inputTokens
+            outputTokens += response.outputTokens
+        }
+        return Result(paired, inputTokens, outputTokens)
+    }
+
+    private fun translateBatch(apiKey: String, parts: List<String>): Result {
         val input = JSONArray().apply { parts.forEach { put(it) } }
         val payload = JSONObject()
             .put("model", "deepseek-flash")
@@ -76,7 +91,7 @@ class DeepSeekChapterTranslator(private val transport: ((String, String) -> Stri
     companion object {
         const val MAX_CHAPTER_UTF16 = 15_000
         private const val SECTION_UTF16 = 240
-        private const val MIN_SECTION_UTF16 = 80
+        private const val MAX_REQUEST_SECTIONS = 30
         private const val ENDPOINT = "https://api.deepseek.com/chat/completions"
 
         fun sections(source: String): List<String> {
@@ -87,14 +102,13 @@ class DeepSeekChapterTranslator(private val transport: ((String, String) -> Stri
             var start = 0
             while (start < source.length) {
                 var end = minOf(start + SECTION_UTF16, source.length)
-                if (end < source.length) {
-                    val breakAt = source.indexOf('\n', start + MIN_SECTION_UTF16)
-                    if (breakAt in (start + MIN_SECTION_UTF16)..<end) end = breakAt + 1
-                    else if (Character.isHighSurrogate(source[end - 1]) && Character.isLowSurrogate(source[end])) end--
-                }
+                end = SentenceBoundary.firstEnd(source, start, end) ?: end
+                if (end < source.length && Character.isHighSurrogate(source[end - 1]) &&
+                    Character.isLowSurrogate(source[end])) end--
                 result += source.substring(start, end)
                 start = end
             }
+            require(result.size <= 1_000) { "문장 구간이 1,000개를 넘어 번역할 수 없습니다." }
             return result
         }
     }

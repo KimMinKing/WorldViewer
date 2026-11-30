@@ -59,8 +59,8 @@ class TextBlockAdapter(
         }
         val density = parent.resources.displayMetrics.density
         val horizontal = (20 * density).toInt()
-        val top = (18 * density).toInt()
-        val bottom = (10 * density).toInt()
+        val top = (4 * density).toInt()
+        val bottom = (4 * density).toInt()
         val textView = PinyinTextView(parent.context).apply {
             applyReaderStyle(readerStyle, density)
             typeface = customTypeface ?: Typeface.DEFAULT

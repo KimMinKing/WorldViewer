@@ -85,7 +85,9 @@ object StreamingTextIndex {
                             while (carry.length > maxBlockUtf16) {
                                 emit(safeBoundary(carry, maxBlockUtf16))
                             }
-                            if (carry.isNotEmpty()) emit(carry.length)
+                            while (carry.isNotEmpty()) {
+                                emit(SentenceBoundary.firstEnd(carry, 0, carry.length) ?: carry.length)
+                            }
                         }
                         data.flush()
                         rawData.fd.sync()
@@ -118,6 +120,7 @@ object StreamingTextIndex {
     }
 
     private fun safeBoundary(text: StringBuilder, maximum: Int): Int {
+        SentenceBoundary.firstEnd(text, 0, minOf(maximum, text.length))?.let { return it }
         val sample = text.toString()
         val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(sample) }
         val hardBoundary = boundaries.preceding(maximum + 1)

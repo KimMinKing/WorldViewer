@@ -4898,7 +4898,16 @@ class MainActivity : Activity() {
                 }
                 return@postOnAnimation
             }
-            val block = textBlockAdapter?.blockAt(anchor.position) ?: return@postOnAnimation
+            val adapter = textBlockAdapter ?: return@postOnAnimation
+            val block = adapter.blockAtOrNull(anchor.position)
+            if (block == null) {
+                adapter.requestBlockContaining(anchor.globalUtf16) { loaded ->
+                    if (loaded == anchor.position && generation == anchorRestoreGeneration) {
+                        restoreReaderAnchor(anchor, generation, remainingPasses, remainingAttempts)
+                    }
+                }
+                return@postOnAnimation
+            }
             val local = (anchor.globalUtf16 - block.startUtf16).coerceIn(0, block.text.length)
             val line = layout.getLineForOffset(local)
             val sourceLineTop = view.totalPaddingTop + layout.getLineTop(line)

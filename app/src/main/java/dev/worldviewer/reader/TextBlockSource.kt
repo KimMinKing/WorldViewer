@@ -55,7 +55,7 @@ class InMemoryTextBlockSource(private val blocks: List<TextBlock>) : TextBlockSo
 class IndexedTextBlockSource(
     private val reader: StreamingTextIndex.Reader,
     private val deliver: ((() -> Unit) -> Unit),
-    private val cacheCapacity: Int = 12,
+    private val cacheCapacity: Int = 64,
     private val worker: ExecutorService = Executors.newSingleThreadExecutor(),
     initialBlocks: Map<Int, TextBlock> = emptyMap(),
 ) : TextBlockSource {

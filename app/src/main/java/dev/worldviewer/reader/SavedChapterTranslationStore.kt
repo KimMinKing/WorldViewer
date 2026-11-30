@@ -129,7 +129,7 @@ class SavedChapterTranslationStore(private val directory: File) {
                 val inputTokens = input.readInt()
                 val outputTokens = input.readInt()
                 val count = input.readInt()
-                if (count !in 1..100) throw TxtImportException("번역 구간 수가 올바르지 않습니다.")
+                if (count !in 1..1_000) throw TxtImportException("번역 구간 수가 올바르지 않습니다.")
                 SavedChapterTranslation(document, start, end, title, time, inputTokens, outputTokens,
                     List(count) { SavedChapterTranslation.Section(input.readText(60_000), input.readText(120_000)) })
                     .also { value ->
@@ -152,7 +152,7 @@ class SavedChapterTranslationStore(private val directory: File) {
         if (!SHA256.matches(value.documentSha256) || value.startUtf16 < 0 || value.endUtf16 <= value.startUtf16 ||
             value.endUtf16 - value.startUtf16 > 15_000 || value.title.isBlank() ||
             value.title.toByteArray(Charsets.UTF_8).size > 1_000 || value.createdAtEpochMillis < 0 ||
-            value.inputTokens < 0 || value.outputTokens < 0 || value.sections.size !in 1..100 ||
+            value.inputTokens < 0 || value.outputTokens < 0 || value.sections.size !in 1..1_000 ||
             value.sections.any { it.source.isBlank() || it.translation.isBlank() ||
                 it.source.toByteArray(Charsets.UTF_8).size > 60_000 ||
                 it.translation.toByteArray(Charsets.UTF_8).size > 120_000 } ||

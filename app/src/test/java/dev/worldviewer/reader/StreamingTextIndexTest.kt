@@ -12,6 +12,17 @@ import org.junit.Test
 class StreamingTextIndexTest {
     private val contentId = "c".repeat(64)
 
+    @Test fun `short sentences become separate source blocks for inline translations`() {
+        val directory = Files.createTempDirectory("worldviewer-index-inline").toFile()
+        val source = "甲乙。丙丁？戊己！"
+        val original = directory.resolve("original").apply { writeText(source) }
+        val summary = StreamingTextIndex.build(original, directory.resolve("cache"), contentId, "UTF-8", 160)
+        StreamingTextIndex.Reader(summary.indexFile, summary.dataFile).use { reader ->
+            assertEquals(listOf("甲乙。", "丙丁？", "戊己！"),
+                (0 until reader.blockCount).map { reader.blockAt(it).text })
+        }
+    }
+
     @Test
     fun `streamed blocks reconstruct source without splitting surrogate or combining sequence`() {
         val directory = Files.createTempDirectory("worldviewer-index").toFile()

@@ -1,18 +1,43 @@
 package dev.worldviewer.lookup
 
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeepSeekChapterTranslatorTest {
+    @Test fun `sentence batches keep order and accumulate usage`() {
+        var requests = 0
+        val translator = DeepSeekChapterTranslator { _, payload ->
+            requests++
+            val input = JSONArray(JSONObject(payload).getJSONArray("messages").getJSONObject(1).getString("content"))
+            JSONObject().put("choices", JSONArray().put(JSONObject()
+                .put("finish_reason", "stop")
+                .put("message", JSONObject().put("content", JSONObject()
+                    .put("translations", JSONArray().apply { repeat(input.length()) { put("번역 ${requests}") } })
+                    .toString()))))
+                .put("usage", JSONObject().put("prompt_tokens", 2).put("completion_tokens", 3))
+                .toString()
+        }
+        val result = translator.translate("key", "甲。".repeat(35))
+        assertEquals(2, requests)
+        assertEquals(35, result.sections.size)
+        assertEquals("번역 1", result.sections.first().translation)
+        assertEquals("번역 2", result.sections.last().translation)
+        assertEquals(4, result.inputTokens)
+        assertEquals(6, result.outputTokens)
+    }
+
     @Test fun `chapter sections preserve all characters and reject oversized source`() {
         val source = "第一章\n" + "第一段。\n".repeat(180) + "末尾😀"
         val sections = DeepSeekChapterTranslator.sections(source)
         assertEquals(source, sections.joinToString(""))
         assertTrue(sections.size > 1)
         assertTrue(sections.all { it.length <= 240 })
+        assertEquals(listOf("第一章\n", "第一段。\n", "下一句！", "末尾"),
+            DeepSeekChapterTranslator.sections("第一章\n第一段。\n下一句！末尾"))
         assertThrows(IllegalArgumentException::class.java) {
             DeepSeekChapterTranslator.sections("中".repeat(DeepSeekChapterTranslator.MAX_CHAPTER_UTF16 + 1))
         }
