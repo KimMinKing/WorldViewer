@@ -1101,6 +1101,9 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                metadata?.sha256?.let { bookId ->
+                    loadSavedInlineChapter(bookId, requestedReaderAnchor?.globalUtf16 ?: 0, announceMissing = false)
+                }
                 reader.post { updateReadingProgress() }
                 reader.postDelayed({ updateReadingProgress() }, NAVIGATION_SETTLE_DELAY_MS)
                 statusView.text = recentResult.exceptionOrNull()?.let { error ->
@@ -3461,6 +3464,7 @@ class MainActivity : Activity() {
             preserveReaderAnchor {
                 inlineChapterTranslation = null
                 chapterTranslationDecoration?.show(null)
+                textBlockAdapter?.setInlineTranslationVisible(false)
                 reader.invalidateItemDecorations()
             }
             translationButton.text = getString(R.string.reader_translation_show)
@@ -3468,17 +3472,26 @@ class MainActivity : Activity() {
         }
         val documentId = currentDocumentSha256 ?: return
         val offset = captureReaderAnchor()?.globalUtf16 ?: return
+        loadSavedInlineChapter(documentId, offset, announceMissing = true)
+    }
+
+    private fun loadSavedInlineChapter(documentId: String, offset: Int, announceMissing: Boolean) {
         blockExecutor.execute {
             val result = runCatching {
-                savedChapterTranslationStore().listSummaries(documentId).firstNotNullOfOrNull { summary ->
-                    savedChapterTranslationStore().load(summary.file).takeIf { offset in it.startUtf16 until it.endUtf16 }
+                val store = savedChapterTranslationStore()
+                store.listSummaries(documentId).firstNotNullOfOrNull { summary ->
+                    store.load(summary.file).takeIf { offset in it.startUtf16 until it.endUtf16 }
+                        ?.also { translation ->
+                            runCatching { store.removeOlderVersionsOf(translation, summary.file) }
+                                .onFailure { Log.w(CHAPTER_TAG, "older translation cleanup failed", it) }
+                        }
                 }
             }
             runOnUiThread {
                 if (isDestroyed || currentDocumentSha256 != documentId) return@runOnUiThread
                 result.onSuccess { translation ->
                     if (translation == null) {
-                        Toast.makeText(this, R.string.reader_translation_missing, Toast.LENGTH_LONG).show()
+                        if (announceMissing) Toast.makeText(this, R.string.reader_translation_missing, Toast.LENGTH_LONG).show()
                     } else {
                         showInlineChapterTranslation(translation)
                     }
@@ -3491,6 +3504,7 @@ class MainActivity : Activity() {
         preserveReaderAnchor {
             inlineChapterTranslation = translation
             chapterTranslationDecoration?.show(translation)
+            textBlockAdapter?.setInlineTranslationVisible(true)
             reader.invalidateItemDecorations()
         }
         translationButton.text = getString(R.string.reader_translation_hide)
@@ -3631,7 +3645,10 @@ class MainActivity : Activity() {
                         outputTokens = translated.outputTokens,
                         sections = translated.sections.map { SavedChapterTranslation.Section(it.source, it.translation) },
                     )
-                    savedChapterTranslationStore().save(chapter)
+                    val store = savedChapterTranslationStore()
+                    val file = store.save(chapter)
+                    runCatching { store.removeOlderVersionsOf(chapter, file) }
+                        .onFailure { Log.w(CHAPTER_TAG, "older translation cleanup failed", it) }
                     chapter
                 }
             }
@@ -5271,7 +5288,7 @@ class MainActivity : Activity() {
         const val READING_TIME_TICK_MS = 15_000L
         const val READER_CHROME_ANIMATION_MS = 110L
         const val PAGE_TURN_ANIMATION_MS = 140L
-        const val MAX_BLOCK_UTF16 = 768
+        const val MAX_BLOCK_UTF16 = 160
         const val MAX_TRANSLATION_SELECTION_UTF16 = AzureTranslationProvider.MAX_REQUEST_CHARACTERS * 2
         const val REQUEST_OPEN_TXT = 1001
         const val REQUEST_CREATE_BACKUP = 1002

@@ -28,6 +28,21 @@ data class SavedChapterTranslationSummary(val file: File, val title: String, val
 
 /** Successful chapter results are user data. Each request gets a distinct atomic file. */
 class SavedChapterTranslationStore(private val directory: File) {
+    /** Keep the newest successful result for one chapter and leave other chapters untouched. */
+    fun removeOlderVersionsOf(value: SavedChapterTranslation, keepFile: File): Int {
+        require(keepFile.parentFile?.canonicalFile == directory.canonicalFile)
+        val older = listSummaries(value.documentSha256)
+            .filter { it.file != keepFile }
+            .map { it.file to load(it.file) }
+            .filter { (_, candidate) ->
+                candidate.startUtf16 == value.startUtf16 && candidate.endUtf16 == value.endUtf16
+            }
+        older.forEach { (file, _) ->
+            if (!file.delete()) throw TxtImportException("이전 회차 번역을 삭제하지 못했습니다.")
+        }
+        return older.size
+    }
+
     fun save(value: SavedChapterTranslation): File {
         validate(value)
         if (!directory.exists() && !directory.mkdirs()) throw TxtImportException("회차 번역 저장 공간을 만들 수 없습니다.")

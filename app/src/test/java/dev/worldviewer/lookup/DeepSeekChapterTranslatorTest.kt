@@ -12,6 +12,7 @@ class DeepSeekChapterTranslatorTest {
         val sections = DeepSeekChapterTranslator.sections(source)
         assertEquals(source, sections.joinToString(""))
         assertTrue(sections.size > 1)
+        assertTrue(sections.all { it.length <= 240 })
         assertThrows(IllegalArgumentException::class.java) {
             DeepSeekChapterTranslator.sections("中".repeat(DeepSeekChapterTranslator.MAX_CHAPTER_UTF16 + 1))
         }

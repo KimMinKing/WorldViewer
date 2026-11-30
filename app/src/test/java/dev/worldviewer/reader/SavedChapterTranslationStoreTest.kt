@@ -34,4 +34,19 @@ class SavedChapterTranslationStoreTest {
         assertThrows(TxtImportException::class.java) { store.load(file) }
         assertTrue(corrupt.contentEquals(file.readBytes()))
     }
+
+    @Test fun `replacing one chapter keeps the newest result and other chapters`() {
+        val directory = Files.createTempDirectory("wv-chapter-replace").toFile()
+        val store = SavedChapterTranslationStore(directory)
+        val previous = store.save(chapter())
+        val other = store.save(chapter().copy(startUtf16 = 200, endUtf16 = 204))
+        val newest = chapter().copy(createdAtEpochMillis = 2000L)
+        val kept = store.save(newest)
+
+        assertEquals(1, store.removeOlderVersionsOf(newest, kept))
+        assertTrue(!previous.exists())
+        assertTrue(kept.exists())
+        assertTrue(other.exists())
+        assertEquals(2, store.list(document).size)
+    }
 }

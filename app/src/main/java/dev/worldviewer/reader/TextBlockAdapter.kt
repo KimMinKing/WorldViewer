@@ -30,6 +30,7 @@ class TextBlockAdapter(
     private var selection: SelectionRange? = null
     private var highlights: List<SelectionRange> = emptyList()
     private var savedMeanings: List<SavedMeaningDisplay> = emptyList()
+    private var inlineTranslationVisible = false
     private var completedPinyinSelection: SelectionRange? = null
     private var pinyinMode = PinyinDisplayMode.ORIGINAL
     private var pinyinByPosition: Map<Int, List<PinyinReading>> = emptyMap()
@@ -84,7 +85,7 @@ class TextBlockAdapter(
             requestBlockAndNeighbors(position)
             return
         }
-        val blockMeanings = savedMeanings.filter {
+        val blockMeanings = (if (inlineTranslationVisible) emptyList() else savedMeanings).filter {
             it.startUtf16 < block.endUtf16 && it.endUtf16 > block.startUtf16
         }
         holder.bind(
@@ -184,6 +185,12 @@ class TextBlockAdapter(
     fun setSavedMeanings(meanings: List<SavedMeaningDisplay>) {
         if (savedMeanings == meanings) return
         savedMeanings = meanings
+        notifyItemRangeChanged(0, itemCount, SELECTION_PAYLOAD)
+    }
+
+    fun setInlineTranslationVisible(visible: Boolean) {
+        if (inlineTranslationVisible == visible) return
+        inlineTranslationVisible = visible
         notifyItemRangeChanged(0, itemCount, SELECTION_PAYLOAD)
     }
 
