@@ -159,6 +159,9 @@ import dev.worldviewer.selection.SelectionEdge
 import dev.worldviewer.selection.SelectionRange
 import dev.worldviewer.selection.SelectionRequestGate
 import dev.worldviewer.selection.StringSelectionTextNavigator
+import dev.worldviewer.sync.SupabaseAccount
+import dev.worldviewer.sync.SupabaseBookSync
+import dev.worldviewer.sync.SupabaseSessionStore
 import java.util.concurrent.Executors
 import java.util.UUID
 import java.io.File
@@ -178,6 +181,10 @@ class MainActivity : Activity() {
     private val positionExecutor = Executors.newSingleThreadExecutor()
     private val backupExecutor = Executors.newSingleThreadExecutor()
     private val dictionaryExecutor = Executors.newSingleThreadExecutor()
+    private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val supabaseAccount by lazy { SupabaseAccount(SupabaseSessionStore(applicationContext)) }
+    private var signedInEmail: String? = null
+    @Volatile private var syncGeneration = 0
     @Volatile private var chapterTranslationGeneration = 0
     private var chapterTranslationDialog: AlertDialog? = null
     private var activeChapterTranslator: DeepSeekChapterTranslator? = null
@@ -757,6 +764,7 @@ class MainActivity : Activity() {
                     getString(R.string.bookshelf_add_folder),
                     getString(R.string.reading_time),
                     getString(R.string.azure_usage_title),
+                    "계정·동기화",
                 )
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle(R.string.bookshelf_more)
@@ -765,6 +773,7 @@ class MainActivity : Activity() {
                             0 -> openFolderPicker()
                             1 -> showReadingTime()
                             2 -> showAzureUsage()
+                            3 -> showSyncAccountMenu()
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)
@@ -843,6 +852,10 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(root)
+        syncExecutor.execute {
+            val email = runCatching { supabaseAccount.current()?.email }.getOrNull()
+            runOnUiThread { if (!isDestroyed) signedInEmail = email }
+        }
         updateReaderBackHandling()
         readingTimeScreenOn = getSystemService(PowerManager::class.java).isInteractive
         val screenFilter = IntentFilter().apply {
@@ -1532,7 +1545,14 @@ class MainActivity : Activity() {
     private fun showBookshelf() {
         cancelDeepSeekChapter()
         if (bookshelfHome.visibility != View.VISIBLE) {
+            val leavingPosition = captureReadingPosition()
             persistReadingPosition()
+            if (signedInEmail != null && leavingPosition != null) {
+                syncExecutor.execute {
+                    runCatching { bookSync().uploadPosition(leavingPosition) }
+                        .onFailure { Log.w("WorldViewerSync", "position upload deferred", it) }
+                }
+            }
             selectionGestureController?.cancelSelection()
         }
         reader.animate().cancel()
@@ -1893,6 +1913,10 @@ class MainActivity : Activity() {
                     inspected.encoding != book.encoding
                 ) {
                     throw TxtImportException("보존된 책의 검증값이 목록과 일치하지 않습니다.")
+                }
+                if (signedInEmail != null) {
+                    runCatching { bookSync().syncBook(book.documentSha256) }
+                        .onFailure { Log.w("WorldViewerSync", "book opens with local data", it) }
                 }
                 val metadata = ImportMetadata(
                     storedName = book.storedName,
@@ -3432,6 +3456,131 @@ class MainActivity : Activity() {
         adapter.setPinyinReadings(readings)
     }
 
+    private fun bookSync(): SupabaseBookSync = SupabaseBookSync(
+        supabaseAccount, readingPositionStore(), File(filesDir, "reading-positions"),
+        savedChapterTranslationStore(),
+    )
+
+    private fun showSyncAccountMenu() {
+        val email = signedInEmail
+        if (email == null) {
+            AlertDialog.Builder(this)
+                .setTitle("계정·동기화")
+                .setMessage("로그인하면 읽던 위치와 저장 번역을 계정으로 동기화합니다. 저장 번역에 포함된 회차 원문도 전송합니다. 책 파일 전체는 전송하지 않습니다.")
+                .setPositiveButton("로그인") { _, _ -> showSupabaseCredentials(false) }
+                .setNeutralButton("회원가입") { _, _ -> showSupabaseCredentials(true) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("계정·동기화")
+                .setMessage("로그인: $email\n읽던 위치와 저장 번역을 동기화합니다. 같은 원본 책을 각 기기에 가져와야 합니다.")
+                .setPositiveButton("지금 동기화") { _, _ -> syncAllBooks() }
+                .setNeutralButton("로그아웃") { _, _ ->
+                    syncGeneration++
+                    syncExecutor.execute {
+                        val result = runCatching { supabaseAccount.signOut() }
+                        runOnUiThread {
+                            if (!isDestroyed) result.onSuccess {
+                                signedInEmail = null
+                                Toast.makeText(this, "로그아웃했습니다. 기기 안의 책과 번역은 그대로 있습니다.", Toast.LENGTH_LONG).show()
+                            }.onFailure { showSyncFailure(it) }
+                        }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun showSupabaseCredentials(register: Boolean) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20.dp, 8.dp, 20.dp, 0)
+        }
+        val email = EditText(this).apply {
+            hint = "이메일 (아이디)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val password = EditText(this).apply {
+            hint = "비밀번호"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        form.addView(email)
+        form.addView(password)
+        val title = if (register) "회원가입" else "로그인"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("Supabase로 위치와 저장 번역(해당 회차 원문 포함)을 동기화합니다. 책 파일 전체는 전송하지 않으며 비밀번호는 기기에 저장하지 않습니다.")
+            .setView(form)
+            .setPositiveButton(title) { _, _ ->
+                val address = email.text.toString().trim()
+                val secret = password.text.toString()
+                if (!address.contains('@') || secret.isBlank()) {
+                    Toast.makeText(this, "이메일과 비밀번호를 입력하세요.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                syncExecutor.execute {
+                    val result = runCatching {
+                        if (register) supabaseAccount.signUp(address, secret)
+                        else { supabaseAccount.signIn(address, secret); true }
+                    }
+                    runOnUiThread {
+                        if (isDestroyed) return@runOnUiThread
+                        result.onSuccess { active ->
+                            if (active) {
+                                signedInEmail = address
+                                Toast.makeText(this, "로그인했습니다.", Toast.LENGTH_SHORT).show()
+                                syncAllBooks()
+                            } else {
+                                Toast.makeText(this, "확인 메일을 보냈습니다. 인증 후 로그인하세요.", Toast.LENGTH_LONG).show()
+                            }
+                        }.onFailure { showSyncFailure(it) }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun syncAllBooks() {
+        val generation = ++syncGeneration
+        val dialog = AlertDialog.Builder(this).setTitle("계정 동기화")
+            .setMessage("읽던 위치와 저장 번역을 확인하는 중입니다.")
+            .setNegativeButton("취소") { _, _ -> syncGeneration++ }
+            .setOnCancelListener { syncGeneration++ }
+            .show()
+        syncExecutor.execute {
+            val result = runCatching {
+                val ids = bookCatalogStore().load()?.books.orEmpty().map { it.documentSha256 }.distinct()
+                var downloaded = 0
+                var uploaded = 0
+                for (id in ids) {
+                    if (generation != syncGeneration) break
+                    val synced = bookSync().syncBook(id)
+                    downloaded += synced.positionsDownloaded + synced.translationsDownloaded
+                    uploaded += synced.positionsUploaded + synced.translationsUploaded
+                }
+                downloaded to uploaded
+            }
+            runOnUiThread {
+                dialog.dismiss()
+                if (isDestroyed || generation != syncGeneration) return@runOnUiThread
+                result.onSuccess { (downloaded, uploaded) ->
+                    Toast.makeText(this, "동기화 완료 · 받음 ${downloaded}건 · 보냄 ${uploaded}건", Toast.LENGTH_LONG).show()
+                    showBookshelf()
+                }.onFailure { showSyncFailure(it) }
+            }
+        }
+    }
+
+    private fun showSyncFailure(error: Throwable) {
+        Log.w("WorldViewerSync", "account sync failed", error)
+        AlertDialog.Builder(this).setTitle("계정 동기화 실패")
+            .setMessage("${error.message ?: "네트워크나 계정 설정을 확인하세요."}\n기기 안의 책과 기록은 그대로 있습니다.")
+            .setPositiveButton(android.R.string.ok, null).show()
+    }
+
     private fun showReaderTools() {
         val actions = if (currentDocumentSha256 == null) {
             listOf(
@@ -3660,6 +3809,10 @@ class MainActivity : Activity() {
                     val file = store.save(chapter)
                     runCatching { store.removeOlderVersionsOf(chapter, file) }
                         .onFailure { Log.w(CHAPTER_TAG, "older translation cleanup failed", it) }
+                    if (signedInEmail != null) syncExecutor.execute {
+                        runCatching { bookSync().uploadTranslation(chapter) }
+                            .onFailure { Log.w("WorldViewerSync", "translation upload deferred", it) }
+                    }
                     chapter
                 }
             }
@@ -5200,7 +5353,14 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         if (::reader.isInitialized) reader.removeCallbacks(pagePositionSave)
+        val leavingPosition = if (::bookshelfHome.isInitialized && bookshelfHome.visibility != View.VISIBLE) {
+            captureReadingPosition()
+        } else null
         if (!restoreInProgress) persistReadingPosition()
+        if (signedInEmail != null && leavingPosition != null) syncExecutor.execute {
+            runCatching { bookSync().uploadPosition(leavingPosition) }
+                .onFailure { Log.w("WorldViewerSync", "position upload deferred", it) }
+        }
         super.onStop()
     }
 
@@ -5266,6 +5426,7 @@ class MainActivity : Activity() {
         positionExecutor.shutdown()
         backupExecutor.shutdown()
         dictionaryExecutor.shutdownNow()
+        syncExecutor.shutdown()
         super.onDestroy()
     }
 

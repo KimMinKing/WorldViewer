@@ -6,18 +6,27 @@
 ## 현재 단계
 
 - 단계: 12 — v1 배포 준비
-- 상태: 12단계 진행 중; 12a-23 플립6 긴 소설 스크롤·회전 위치 안정화 완료, 장시간 성능은 검증 대기
-- 완료한 작업: `0.1.34-dev`를 플립6에 데이터 유지 설치하고 `仙逆`을 가져온 뒤 병음 갱신 중 스크롤 위치 재조정과 회전 위치 복원을 수정했다
-- 다음 작업: 긴 소설을 장시간 연속 스크롤하며 발열·메모리·프레임 지연을 측정한다
+- 상태: 12단계 진행 중; 24번 Supabase 계정·동기화는 서버 SQL과 두 기기 실사용 검증 대기
+- 진행한 작업: `0.1.35-dev`에 이메일 로그인·회원가입, 로컬 암호화 세션, 책별 위치·저장 번역 동기화를 구현했다
+- 다음 작업: Supabase SQL/RLS를 적용하고 두 기기에서 같은 계정의 위치·번역 왕복을 검증한다
 - 무선 ADB로 Galaxy Z Flip4에서 책장·독서·폴더 선택과 미리보기를 확인했다. USB ADB는 `offline`이 반복되어 무선 연결을 사용한다.
 
 ## 확인한 사실
+
+### 2026-12-01 — Supabase 계정·동기화 구현
+
+- 상태: 검증 대기 — 앱 코드는 설치 가능하지만 서버 테이블과 실계정 왕복은 미확인이다.
+- 변경: `sync/SupabaseAccount.kt`는 지정된 프로젝트의 이메일·비밀번호 인증과 Android Keystore 암호화 세션을 추가했다. `sync/SupabaseBookSync.kt`는 같은 원문 SHA-256의 읽던 위치와 저장 회차 번역을 계정별로 주고받되 기존 번역 파일을 지우지 않는다. `MainActivity.kt`는 책장 계정 메뉴·수동 동기화·책 열기/닫기 및 번역 저장 시 동기화를 연결했다. `docs/supabase-sync.sql`에 계정별 RLS와 테이블을 준비했고 `README.md`·`docs/PRIVACY.md`에 전송 범위를 적었다. 시험판은 `0.1.35-dev-trial`(versionCode 36)이다.
+- 검증: `.\gradlew.bat assembleDebug test lint :app:assembleTrial --console=plain` 성공, 단위 테스트 XML 872건 실패·오류 0, `git diff --check` 오류 없음. `dist/WorldViewer-0.1.35-trial-2026-12-01.apk` 2,548,901바이트, SHA-256 `118D31C58C3150D6659A8C6425FBA16E337066600B5332D1D3B98BFE0FA1A32C`. Supabase `/auth/v1/settings`는 이메일 로그인 활성·회원가입 허용·이메일 자동 확인 꺼짐을 반환했다. 공개 키로 확인한 예상 테이블 이름은 HTTP 404였다.
+- 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug `0.1.35-dev` 초기 빌드를 데이터 유지 설치하고 책장 `더보기` → `계정·동기화` → 로그인 입력과 취소, 기존 책장 보존 및 AndroidRuntime 오류 없음을 확인했다. 최종 코드 재설치는 무선 ADB가 끊겨 대기 중이다. 실계정 로그인·동기화는 실행하지 않았다.
+- 미해결 문제: `docs/supabase-sync.sql`이 서버에 적용되지 않았고, 두 기기의 실제 계정·RLS·번역 왕복은 미검증이다. 브라우저 자동화는 현재 URL 확인 실패로 중단됐으며 공개 키에는 SQL 실행 권한이 없다. 로그인 사용자의 책 열기는 네트워크 지연 시 최대 요청 시간만큼 늦어질 수 있다. 서버 기록·계정 삭제 UI는 공개 배포 전에 필요하다.
+- 다음 작업: Supabase SQL/RLS를 적용하고 두 기기에서 같은 계정의 위치·번역 왕복을 검증한다.
 
 ### 2026-12-01 — 플립6 스크롤·회전 위치 안정화
 
 - 상태: 완료 — 제1장 연속 스크롤, 가로·세로 회전, 앱 재시작 후 위치 복원을 실기기에서 확인했다.
 - 변경: `MainActivity.kt`는 병음 결과 반영 때 불필요한 위치 재조정을 제거하고, 회전 후 앵커의 세로 좌표를 새 화면 안으로 조정한다. `TextBlockAdapter.kt`는 병음 값이 실제로 바뀐 블록만 갱신한다. `0.1.34-dev`(versionCode 35), 시험판 `dist/WorldViewer-0.1.34-trial-2026-12-01.apk`를 만들었다. 기존 책·원문·저장 위치는 삭제하지 않았다.
-- 검증: `.\gradlew.bat assembleDebug test lint :app:assembleTrial :app:installDebug --console=plain` 성공, 단위 테스트 XML 864건 실패·오류 0. `git diff --check` 오류 없음. 시험판 2,535,961바이트, SHA-256 `86EAB67A6F4ED50DBD0ED80AB5139856683E6ED762485B6618FF3064E20A0F3C`.
+- 검증: `.\gradlew.bat assembleDebug test lint :app:assembleTrial :app:installDebug --console=plain` 성공, 단위 테스트 XML 872건 실패·오류 0. `git diff --check` 오류 없음. 시험판 2,535,961바이트, SHA-256 `86EAB67A6F4ED50DBD0ED80AB5139856683E6ED762485B6618FF3064E20A0F3C`.
 - 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug. 기존 `0.1.18-dev-trial` 설치를 데이터 유지 상태로 `0.1.34-dev`까지 업그레이드하고 `Xian Ni.epub`(10,698,677바이트)를 가져와 책장 `仙逆` 및 제1장을 확인했다. 전체 병음에서 연속 스크롤 저장 위치가 UTF-16 35,482→35,732→35,977→36,248→36,507→36,762로 전진했다. 가로·세로 회전 뒤 본문 표시와 위치 유지, 재시작 뒤 36,762 복원 및 AndroidRuntime 오류 없음 확인. 회전 시험 뒤 자동 회전 설정을 원래 값으로 복구했다.
 - 미해결 문제: 수시간 연속 사용에서 발열·프레임 지연은 측정하지 않았다. 이번 `仙逆`은 번역 저장본이 없는 새 가져오기라 번역과 병음 동시 표시의 휴대폰 장시간 검증은 별도 작업이다.
 - 다음 작업: 긴 소설을 장시간 연속 스크롤하며 발열·메모리·프레임 지연을 측정한다.
