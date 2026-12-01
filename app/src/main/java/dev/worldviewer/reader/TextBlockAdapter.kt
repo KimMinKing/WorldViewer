@@ -228,7 +228,9 @@ class TextBlockAdapter(
 
     fun setPinyinReadings(readings: Map<Int, List<PinyinReading>>) {
         if (pinyinByPosition == readings) return
-        val changed = pinyinByPosition.keys + readings.keys
+        val changed = (pinyinByPosition.keys + readings.keys).filter { position ->
+            pinyinByPosition[position] != readings[position]
+        }
         pinyinByPosition = readings
         if (pinyinMode == PinyinDisplayMode.ORIGINAL) return
         changed.filter { it in 0 until itemCount }.forEach { position ->

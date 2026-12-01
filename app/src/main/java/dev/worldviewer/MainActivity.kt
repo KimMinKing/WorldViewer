@@ -1092,11 +1092,18 @@ class MainActivity : Activity() {
                         screenY = reader.paddingTop + 1,
                     )
                 }
-                retainedReaderAnchor = requestedReaderAnchor
                 if (requestedReaderAnchor != null || savedInstanceState != null) {
                     reader.post {
                         if (requestedReaderAnchor != null) {
-                            restoreReaderAnchor(requestedReaderAnchor)
+                            val viewportTop = reader.paddingTop + 1
+                            val viewportBottom = (reader.height - reader.paddingBottom - 1)
+                                .coerceAtLeast(viewportTop)
+                            val screenY = if (reader.width != restoredWidth) {
+                                viewportTop
+                            } else {
+                                requestedReaderAnchor.screenY.coerceIn(viewportTop, viewportBottom)
+                            }
+                            restoreReaderAnchor(requestedReaderAnchor.copy(screenY = screenY))
                         } else {
                             val offset = if (reader.width == restoredWidth) restoredOffset else 0
                             readerLayoutManager.scrollToPositionWithOffset(restoredPosition, offset)
@@ -3420,7 +3427,9 @@ class MainActivity : Activity() {
 
     private fun applyPinyinReadings(readings: Map<Int, List<dev.worldviewer.pinyin.PinyinReading>>) {
         val adapter = textBlockAdapter ?: return
-        preserveReaderAnchor { adapter.setPinyinReadings(readings) }
+        // Ruby is drawn over reserved space and cannot change text layout. Restoring the
+        // position here can interrupt a fling or pull the reader back after a drag.
+        adapter.setPinyinReadings(readings)
     }
 
     private fun showReaderTools() {
