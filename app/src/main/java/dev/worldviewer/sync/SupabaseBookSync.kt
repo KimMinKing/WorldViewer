@@ -21,7 +21,7 @@ class SupabaseBookSync(
     private val positionDirectory: File,
     private val translations: SavedChapterTranslationStore,
 ) {
-    fun syncBook(documentSha256: String): BookSyncResult {
+    fun syncBook(documentSha256: String, canApply: () -> Boolean = { true }): BookSyncResult {
         require(SHA.matches(documentSha256))
         val session = account.validSession() ?: return BookSyncResult(0, 0, 0, 0)
         var positionDown = 0
@@ -41,6 +41,7 @@ class SupabaseBookSync(
             offset += page.length()
         } while (page.length() == 20)
         // Validate both server tables before changing either local store.
+        if (!canApply()) return BookSyncResult(0, 0, 0, 0)
         val remote = remotePosition?.let(::parsePosition)
         when (SyncMergePolicy.position(localPosition, remote,
             File(positionDirectory, "$documentSha256.position").lastModified(),
@@ -54,6 +55,7 @@ class SupabaseBookSync(
             .groupBy { it.startUtf16 to it.endUtf16 }
             .mapValues { (_, values) -> values.maxBy { it.createdAtEpochMillis } }
         for ((key, remote) in remoteTranslations) {
+            if (!canApply()) return BookSyncResult(positionDown, positionUp, translationDown, translationUp)
             val existing = local[key]
             if (SyncMergePolicy.translation(existing, remote) == SyncAction.DOWNLOAD) {
                 translations.save(remote)
@@ -61,6 +63,7 @@ class SupabaseBookSync(
             }
         }
         for ((key, value) in local) {
+            if (!canApply()) return BookSyncResult(positionDown, positionUp, translationDown, translationUp)
             val remote = remoteTranslations[key]
             if (SyncMergePolicy.translation(value, remote) == SyncAction.UPLOAD) {
                 uploadTranslation(session, value)
@@ -68,10 +71,6 @@ class SupabaseBookSync(
             }
         }
         return BookSyncResult(positionDown, positionUp, translationDown, translationUp)
-    }
-
-    fun uploadPosition(position: ReadingPosition) {
-        account.validSession()?.let { uploadPosition(it, position) }
     }
 
     fun uploadTranslation(value: SavedChapterTranslation) {

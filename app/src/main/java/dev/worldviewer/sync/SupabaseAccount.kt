@@ -8,6 +8,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import javax.crypto.Cipher
@@ -31,6 +32,7 @@ object SupabaseProject {
 
 class SupabaseSessionStore(context: Context) {
     private val file = File(context.noBackupFilesDir, "supabase-session.enc")
+    private val ownerFile = File(context.noBackupFilesDir, "supabase-local-owner")
 
     @Synchronized fun load(): SupabaseSession? {
         if (!file.isFile) return null
@@ -42,10 +44,11 @@ class SupabaseSessionStore(context: Context) {
         return SupabaseSession(
             json.getString("user_id"), json.optString("email"), json.getString("access_token"),
             json.getString("refresh_token"), json.getLong("expires_at_ms"),
-        )
+        ).also { ensureOwner(it.userId) }
     }
 
     @Synchronized fun save(session: SupabaseSession) {
+        ensureOwner(session.userId)
         val json = JSONObject().put("user_id", session.userId).put("email", session.email)
             .put("access_token", session.accessToken).put("refresh_token", session.refreshToken)
             .put("expires_at_ms", session.expiresAtMillis)
@@ -56,6 +59,21 @@ class SupabaseSessionStore(context: Context) {
         try {
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally { temporary.delete() }
+    }
+
+    private fun ensureOwner(userId: String) {
+        val owner = if (ownerFile.isFile) ownerFile.readText(Charsets.UTF_8).trim() else null
+        require(runCatching { UUID.fromString(userId) }.isSuccess) { "계정 식별자가 올바르지 않습니다." }
+        if (owner != null && owner != userId) {
+            error("이 기기의 독서 기록은 다른 동기화 계정에 연결돼 있습니다. 계정 전환 시 기록이 섞이지 않도록 로그인을 중단했습니다.")
+        }
+        if (owner == null) {
+            val temporaryOwner = File(ownerFile.parentFile, "${ownerFile.name}.partial")
+            try {
+                temporaryOwner.writeText(userId, Charsets.UTF_8)
+                Files.move(temporaryOwner.toPath(), ownerFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally { temporaryOwner.delete() }
+        }
     }
 
     @Synchronized fun clear() {

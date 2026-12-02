@@ -855,6 +855,7 @@ class MainActivity : Activity() {
         syncExecutor.execute {
             val email = runCatching { supabaseAccount.current()?.email }.getOrNull()
             runOnUiThread { if (!isDestroyed) signedInEmail = email }
+            if (email != null && bookshelfHome.visibility == View.VISIBLE) syncKnownBooksSilently()
         }
         updateReaderBackHandling()
         readingTimeScreenOn = getSystemService(PowerManager::class.java).isInteractive
@@ -1548,9 +1549,9 @@ class MainActivity : Activity() {
             val leavingPosition = captureReadingPosition()
             persistReadingPosition()
             if (signedInEmail != null && leavingPosition != null) {
-                syncExecutor.execute {
-                    runCatching { bookSync().uploadPosition(leavingPosition) }
-                        .onFailure { Log.w("WorldViewerSync", "position upload deferred", it) }
+                positionExecutor.execute {
+                    runCatching { syncKnownBooksSilently() }
+                        .onFailure { Log.w("WorldViewerSync", "background sync deferred", it) }
                 }
             }
             selectionGestureController?.cancelSelection()
@@ -1899,6 +1900,7 @@ class MainActivity : Activity() {
     }
 
     private fun openCatalogBook(book: BookCatalogEntry) {
+        syncGeneration++
         beginLibraryOperation(getString(R.string.bookshelf_opening, book.displayName))
         persistReadingPosition()
         blockExecutor.execute {
@@ -1913,10 +1915,6 @@ class MainActivity : Activity() {
                     inspected.encoding != book.encoding
                 ) {
                     throw TxtImportException("보존된 책의 검증값이 목록과 일치하지 않습니다.")
-                }
-                if (signedInEmail != null) {
-                    runCatching { bookSync().syncBook(book.documentSha256) }
-                        .onFailure { Log.w("WorldViewerSync", "book opens with local data", it) }
                 }
                 val metadata = ImportMetadata(
                     storedName = book.storedName,
@@ -3509,17 +3507,27 @@ class MainActivity : Activity() {
         form.addView(email)
         form.addView(password)
         val title = if (register) "회원가입" else "로그인"
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage("Supabase로 위치와 저장 번역(해당 회차 원문 포함)을 동기화합니다. 책 파일 전체는 전송하지 않으며 비밀번호는 기기에 저장하지 않습니다.")
             .setView(form)
-            .setPositiveButton(title) { _, _ ->
+            .setPositiveButton(title, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+            submit.setOnClickListener {
                 val address = email.text.toString().trim()
                 val secret = password.text.toString()
                 if (!address.contains('@') || secret.isBlank()) {
-                    Toast.makeText(this, "이메일과 비밀번호를 입력하세요.", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
+                    if (!address.contains('@')) email.error = "이메일을 입력하세요."
+                    if (secret.isBlank()) password.error = "비밀번호를 입력하세요."
+                    return@setOnClickListener
                 }
+                submit.isEnabled = false
+                cancel.isEnabled = false
+                dialog.setCancelable(false)
                 syncExecutor.execute {
                     val result = runCatching {
                         if (register) supabaseAccount.signUp(address, secret)
@@ -3527,7 +3535,12 @@ class MainActivity : Activity() {
                     }
                     runOnUiThread {
                         if (isDestroyed) return@runOnUiThread
+                        submit.isEnabled = true
+                        cancel.isEnabled = true
+                        dialog.setCancelable(true)
                         result.onSuccess { active ->
+                            password.text?.clear()
+                            dialog.dismiss()
                             if (active) {
                                 signedInEmail = address
                                 Toast.makeText(this, "로그인했습니다.", Toast.LENGTH_SHORT).show()
@@ -3535,12 +3548,14 @@ class MainActivity : Activity() {
                             } else {
                                 Toast.makeText(this, "확인 메일을 보냈습니다. 인증 후 로그인하세요.", Toast.LENGTH_LONG).show()
                             }
-                        }.onFailure { showSyncFailure(it) }
+                        }.onFailure { error ->
+                            password.error = error.message ?: "로그인에 실패했습니다."
+                        }
                     }
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
+        dialog.show()
     }
 
     private fun syncAllBooks() {
@@ -3557,7 +3572,7 @@ class MainActivity : Activity() {
                 var uploaded = 0
                 for (id in ids) {
                     if (generation != syncGeneration) break
-                    val synced = bookSync().syncBook(id)
+                    val synced = bookSync().syncBook(id) { generation == syncGeneration }
                     downloaded += synced.positionsDownloaded + synced.translationsDownloaded
                     uploaded += synced.positionsUploaded + synced.translationsUploaded
                 }
@@ -3570,6 +3585,30 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "동기화 완료 · 받음 ${downloaded}건 · 보냄 ${uploaded}건", Toast.LENGTH_LONG).show()
                     showBookshelf()
                 }.onFailure { showSyncFailure(it) }
+            }
+        }
+    }
+
+    private fun syncKnownBooksSilently() {
+        val generation = syncGeneration
+        syncExecutor.execute {
+            val result = runCatching {
+                val ids = bookCatalogStore().load()?.books.orEmpty().map { it.documentSha256 }.distinct()
+                var downloaded = 0
+                for (id in ids) {
+                    if (generation != syncGeneration) break
+                    val synced = bookSync().syncBook(id) { generation == syncGeneration }
+                    downloaded += synced.positionsDownloaded + synced.translationsDownloaded
+                }
+                downloaded
+            }
+            result.onFailure { Log.w("WorldViewerSync", "background sync deferred", it) }
+            val downloaded = result.getOrNull() ?: return@execute
+            if (downloaded <= 0 || generation != syncGeneration) return@execute
+            runOnUiThread {
+                if (isDestroyed || generation != syncGeneration) return@runOnUiThread
+                if (bookshelfHome.visibility == View.VISIBLE) showBookshelf()
+                else Toast.makeText(this, "다른 기기 기록을 받았습니다. 책을 다시 열면 적용됩니다.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -4988,9 +5027,14 @@ class MainActivity : Activity() {
         if (!::bookshelfHome.isInitialized || bookshelfHome.visibility == View.VISIBLE) return
         val position = captureReadingPosition() ?: return
         positionExecutor.execute {
-            runCatching { readingPositionStore().save(position) }
-                .onSuccess {
-                    Log.i(
+            runCatching {
+                val store = readingPositionStore()
+                val changed = store.load(position.documentSha256) != position
+                if (changed) store.save(position)
+                changed
+            }
+                .onSuccess { changed ->
+                    if (changed) Log.i(
                         POSITION_TAG,
                         "saved document=${position.documentSha256} block=${position.blockIndex} " +
                             "utf16=${position.utf16Offset}",
@@ -5353,14 +5397,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         if (::reader.isInitialized) reader.removeCallbacks(pagePositionSave)
-        val leavingPosition = if (::bookshelfHome.isInitialized && bookshelfHome.visibility != View.VISIBLE) {
-            captureReadingPosition()
-        } else null
         if (!restoreInProgress) persistReadingPosition()
-        if (signedInEmail != null && leavingPosition != null) syncExecutor.execute {
-            runCatching { bookSync().uploadPosition(leavingPosition) }
-                .onFailure { Log.w("WorldViewerSync", "position upload deferred", it) }
-        }
         super.onStop()
     }
 
@@ -5394,6 +5431,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        syncGeneration++
         cancelDeepSeekChapter()
         if (::reader.isInitialized) reader.removeCallbacks(pagePositionSave)
         readingTimeHandler.removeCallbacks(readingTimeTick)
