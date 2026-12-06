@@ -49,4 +49,14 @@ class SavedChapterTranslationStoreTest {
         assertTrue(other.exists())
         assertEquals(2, store.list(document).size)
     }
+
+    @Test fun `translation library includes books removed from the catalog`() {
+        val directory = Files.createTempDirectory("wv-chapter-library").toFile()
+        val store = SavedChapterTranslationStore(directory)
+        store.save(chapter())
+        store.save(chapter().copy(documentSha256 = "b".repeat(64)))
+        directory.resolve("unrelated.translation").writeText("ignored")
+
+        assertEquals(listOf(document, "b".repeat(64)), store.documentIdsWithSavedTranslations())
+    }
 }

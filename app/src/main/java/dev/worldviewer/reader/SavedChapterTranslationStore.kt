@@ -88,6 +88,10 @@ class SavedChapterTranslationStore(private val directory: File) {
         return listSummaries(documentSha256).map { load(it.file) }
     }
 
+    fun documentIdsWithSavedTranslations(): List<String> = directory.listFiles().orEmpty()
+        .asSequence().filter { it.isFile && FILE.matches(it.name) }
+        .map { it.name.substring(0, 64) }.distinct().sorted().toList()
+
     fun listSummaries(documentSha256: String): List<SavedChapterTranslationSummary> {
         require(SHA256.matches(documentSha256))
         return directory.listFiles().orEmpty().asSequence()

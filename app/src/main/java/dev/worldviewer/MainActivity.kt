@@ -86,6 +86,7 @@ import dev.worldviewer.reader.ChapterTranslationRangeSelector
 import dev.worldviewer.reader.ChapterTranslationRange
 import dev.worldviewer.reader.ChapterTranslationDecoration
 import dev.worldviewer.reader.SavedChapterTranslation
+import dev.worldviewer.reader.SavedChapterTranslationSummary
 import dev.worldviewer.reader.SavedChapterTranslationStore
 import dev.worldviewer.reader.BlockRenderer
 import dev.worldviewer.reader.BookCatalog
@@ -148,6 +149,7 @@ import dev.worldviewer.reader.UserMeaning
 import dev.worldviewer.reader.UserMeaningIndex
 import dev.worldviewer.reader.sameMeaningAndTarget
 import dev.worldviewer.reader.savedMeaningDisplays
+import dev.worldviewer.reader.trailingLineBreakCount
 import dev.worldviewer.reader.UserAnnotationStore
 import dev.worldviewer.reader.UserAnnotation
 import dev.worldviewer.pinyin.PinyinBlockCoordinator
@@ -184,6 +186,8 @@ class MainActivity : Activity() {
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val supabaseAccount by lazy { SupabaseAccount(SupabaseSessionStore(applicationContext)) }
     private var signedInEmail: String? = null
+    private var accountStatusLoaded = false
+    private lateinit var bookshelfSyncStatus: TextView
     @Volatile private var syncGeneration = 0
     @Volatile private var chapterTranslationGeneration = 0
     private var chapterTranslationDialog: AlertDialog? = null
@@ -757,14 +761,35 @@ class MainActivity : Activity() {
             bookshelfSnapshot?.let(::showBookshelfDialog)
         }
         bookshelfHome.addView(bookshelfActions)
-        bookshelfHome.addView(Button(this).apply {
+        val accountAndTranslations = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        accountAndTranslations.addView(Button(this).apply {
+            text = "계정 · 동기화"
+            setOnClickListener { showSyncAccountMenu() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        accountAndTranslations.addView(Button(this).apply {
+            text = "저장 번역 보기"
+            setOnClickListener { showBookshelfTranslations() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bookshelfHome.addView(accountAndTranslations)
+        val syncAndMore = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bookshelfSyncStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(65, 62, 56))
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = 48.dp
+            setPadding(8.dp, 0, 8.dp, 0)
+            setOnClickListener { showSyncAccountMenu() }
+        }
+        syncAndMore.addView(bookshelfSyncStatus,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        renderSyncStatus()
+        syncAndMore.addView(Button(this).apply {
             text = getString(R.string.bookshelf_more)
             setOnClickListener {
                 val labels = arrayOf(
                     getString(R.string.bookshelf_add_folder),
                     getString(R.string.reading_time),
                     getString(R.string.azure_usage_title),
-                    "계정·동기화",
                 )
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle(R.string.bookshelf_more)
@@ -773,13 +798,13 @@ class MainActivity : Activity() {
                             0 -> openFolderPicker()
                             1 -> showReadingTime()
                             2 -> showAzureUsage()
-                            3 -> showSyncAccountMenu()
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
-        })
+        }, LinearLayout.LayoutParams(112.dp, LinearLayout.LayoutParams.WRAP_CONTENT))
+        bookshelfHome.addView(syncAndMore)
         val bookshelfFindRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         bookshelfSearch = EditText(this).apply {
             hint = getString(R.string.bookshelf_search_hint)
@@ -854,7 +879,11 @@ class MainActivity : Activity() {
         setContentView(root)
         syncExecutor.execute {
             val email = runCatching { supabaseAccount.current()?.email }.getOrNull()
-            runOnUiThread { if (!isDestroyed) signedInEmail = email }
+            runOnUiThread { if (!isDestroyed) {
+                signedInEmail = email
+                accountStatusLoaded = true
+                renderSyncStatus()
+            } }
             if (email != null && bookshelfHome.visibility == View.VISIBLE) syncKnownBooksSilently()
         }
         updateReaderBackHandling()
@@ -1642,12 +1671,14 @@ class MainActivity : Activity() {
                 details.addView(TextView(context).apply {
                     text = title
                     textSize = 16f
+                    setTextColor(Color.rgb(35, 33, 29))
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                 })
                 details.addView(TextView(context).apply {
                     text = getString(R.string.bookshelf_details, book.encoding, book.byteCount)
                     textSize = 12f
+                    setTextColor(Color.rgb(82, 79, 74))
                     maxLines = 2
                 })
                 details.addView(TextView(context).apply {
@@ -1659,7 +1690,9 @@ class MainActivity : Activity() {
                     } else {
                         getString(R.string.bookshelf_recent_progress, opened, progress / 10.0)
                     }
-                    textSize = 12f
+                    textSize = 13f
+                    setTextColor(if (progress == null) Color.rgb(82, 79, 74)
+                        else Color.rgb(35, 87, 72))
                     maxLines = 2
                 })
                 row.addView(details, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -3459,7 +3492,46 @@ class MainActivity : Activity() {
         savedChapterTranslationStore(),
     )
 
+    private fun renderSyncStatus() {
+        if (!::bookshelfSyncStatus.isInitialized) return
+        val email = signedInEmail
+        val preferences = getSharedPreferences("account-sync-status", MODE_PRIVATE)
+        val successAt = preferences.getLong("success_at", 0L)
+        val failureAt = preferences.getLong("failure_at", 0L)
+        bookshelfSyncStatus.text = when {
+            !accountStatusLoaded -> "계정 상태 확인 중…"
+            email == null -> "계정 연결 안 됨 · 책과 번역은 이 기기에 저장됩니다."
+            failureAt > successAt -> "$email · 마지막 동기화 실패 · 눌러서 다시 시도"
+            successAt > 0L -> {
+                val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(Date(successAt))
+                "$email · 마지막 동기화 $date · 받음 ${preferences.getInt("downloaded", 0)}건 · 보냄 ${preferences.getInt("uploaded", 0)}건"
+            }
+            else -> "$email · 아직 동기화 결과가 없습니다."
+        }
+    }
+
+    private fun recordSyncSuccess(downloaded: Int, uploaded: Int) {
+        getSharedPreferences("account-sync-status", MODE_PRIVATE).edit()
+            .putLong("success_at", System.currentTimeMillis())
+            .remove("failure_at")
+            .putInt("downloaded", downloaded)
+            .putInt("uploaded", uploaded)
+            .apply()
+        renderSyncStatus()
+    }
+
+    private fun recordSyncFailure() {
+        getSharedPreferences("account-sync-status", MODE_PRIVATE).edit()
+            .putLong("failure_at", System.currentTimeMillis()).apply()
+        renderSyncStatus()
+    }
+
     private fun showSyncAccountMenu() {
+        if (!accountStatusLoaded) {
+            Toast.makeText(this, "계정 상태를 확인하는 중입니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val email = signedInEmail
         if (email == null) {
             AlertDialog.Builder(this)
@@ -3472,7 +3544,7 @@ class MainActivity : Activity() {
         } else {
             AlertDialog.Builder(this)
                 .setTitle("계정·동기화")
-                .setMessage("로그인: $email\n읽던 위치와 저장 번역을 동기화합니다. 같은 원본 책을 각 기기에 가져와야 합니다.")
+                .setMessage("${bookshelfSyncStatus.text}\n\n읽던 위치와 저장 번역을 동기화합니다. 같은 원본 책을 각 기기에 가져와야 합니다.")
                 .setPositiveButton("지금 동기화") { _, _ -> syncAllBooks() }
                 .setNeutralButton("로그아웃") { _, _ ->
                     syncGeneration++
@@ -3481,6 +3553,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isDestroyed) result.onSuccess {
                                 signedInEmail = null
+                                renderSyncStatus()
                                 Toast.makeText(this, "로그아웃했습니다. 기기 안의 책과 번역은 그대로 있습니다.", Toast.LENGTH_LONG).show()
                             }.onFailure { showSyncFailure(it) }
                         }
@@ -3543,6 +3616,7 @@ class MainActivity : Activity() {
                             dialog.dismiss()
                             if (active) {
                                 signedInEmail = address
+                                renderSyncStatus()
                                 Toast.makeText(this, "로그인했습니다.", Toast.LENGTH_SHORT).show()
                                 syncAllBooks()
                             } else {
@@ -3576,15 +3650,17 @@ class MainActivity : Activity() {
                     downloaded += synced.positionsDownloaded + synced.translationsDownloaded
                     uploaded += synced.positionsUploaded + synced.translationsUploaded
                 }
-                downloaded to uploaded
+                Triple(downloaded, uploaded, ids.size)
             }
             runOnUiThread {
                 dialog.dismiss()
                 if (isDestroyed || generation != syncGeneration) return@runOnUiThread
-                result.onSuccess { (downloaded, uploaded) ->
-                    Toast.makeText(this, "동기화 완료 · 받음 ${downloaded}건 · 보냄 ${uploaded}건", Toast.LENGTH_LONG).show()
+                result.onSuccess { (downloaded, uploaded, books) ->
+                    if (books > 0) recordSyncSuccess(downloaded, uploaded)
+                    Toast.makeText(this, if (books == 0) "동기화할 책이 없습니다. 책을 먼저 가져오세요."
+                        else "동기화 완료 · 받음 ${downloaded}건 · 보냄 ${uploaded}건", Toast.LENGTH_LONG).show()
                     showBookshelf()
-                }.onFailure { showSyncFailure(it) }
+                }.onFailure { recordSyncFailure(); showSyncFailure(it) }
             }
         }
     }
@@ -3595,20 +3671,25 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val ids = bookCatalogStore().load()?.books.orEmpty().map { it.documentSha256 }.distinct()
                 var downloaded = 0
+                var uploaded = 0
                 for (id in ids) {
                     if (generation != syncGeneration) break
                     val synced = bookSync().syncBook(id) { generation == syncGeneration }
                     downloaded += synced.positionsDownloaded + synced.translationsDownloaded
+                    uploaded += synced.positionsUploaded + synced.translationsUploaded
                 }
-                downloaded
+                Triple(downloaded, uploaded, ids.size)
             }
             result.onFailure { Log.w("WorldViewerSync", "background sync deferred", it) }
-            val downloaded = result.getOrNull() ?: return@execute
-            if (downloaded <= 0 || generation != syncGeneration) return@execute
             runOnUiThread {
                 if (isDestroyed || generation != syncGeneration) return@runOnUiThread
-                if (bookshelfHome.visibility == View.VISIBLE) showBookshelf()
-                else Toast.makeText(this, "다른 기기 기록을 받았습니다. 책을 다시 열면 적용됩니다.", Toast.LENGTH_LONG).show()
+                result.onSuccess { (downloaded, uploaded, books) ->
+                    if (books > 0) recordSyncSuccess(downloaded, uploaded)
+                    if (downloaded > 0) {
+                        if (bookshelfHome.visibility == View.VISIBLE) showBookshelf()
+                        else Toast.makeText(this, "다른 기기 기록을 받았습니다. 책을 다시 열면 적용됩니다.", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { recordSyncFailure() }
             }
         }
     }
@@ -3916,22 +3997,90 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showBookshelfTranslations() {
+        blockExecutor.execute {
+            val result = runCatching {
+                val books = bookCatalogStore().load()?.books.orEmpty()
+                    .associateBy(BookCatalogEntry::documentSha256)
+                val translations = savedChapterTranslationStore()
+                var unreadable = 0
+                val groups = translations.documentIdsWithSavedTranslations().mapNotNull { id ->
+                    val summaries = runCatching { translations.listSummaries(id) }
+                        .onFailure { error ->
+                            unreadable++
+                            Log.w(CHAPTER_TAG, "saved translation list unavailable", error)
+                        }.getOrNull().orEmpty()
+                    if (summaries.isEmpty()) null else {
+                        val title = books[id]?.displayName ?: "책장에 없는 원문 · ${id.take(8)}"
+                        title to summaries
+                    }
+                }
+                groups to unreadable
+            }
+            runOnUiThread {
+                if (isDestroyed || bookshelfHome.visibility != View.VISIBLE) return@runOnUiThread
+                result.onSuccess { (groups, unreadable) ->
+                    if (groups.isEmpty()) {
+                        AlertDialog.Builder(this).setTitle("저장 번역 보기")
+                            .setMessage(if (unreadable > 0) "저장 번역 ${unreadable}권의 목록을 읽지 못했습니다. 파일은 삭제하지 않았습니다."
+                                else "이 기기에 저장된 회차 번역이 없습니다. 같은 원본 책을 가져온 뒤 계정 동기화를 실행하면 다른 기기의 번역을 받을 수 있습니다.")
+                            .setPositiveButton(android.R.string.ok, null).show()
+                    } else {
+                        if (unreadable > 0) Toast.makeText(this,
+                            "일부 번역 목록을 읽지 못했습니다. 파일은 보존했습니다.", Toast.LENGTH_LONG).show()
+                        val labels = groups.map { (title, summaries) -> "$title · ${summaries.size}회차" }
+                        AlertDialog.Builder(this).setTitle("저장 번역이 있는 책")
+                            .setItems(labels.toTypedArray()) { _, index ->
+                                groups.getOrNull(index)?.let { (title, summaries) ->
+                                    showBookshelfTranslationChapters(title, summaries)
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null).show()
+                    }
+                }.onFailure(::showDeepSeekChapterFailure)
+            }
+        }
+    }
+
+    private fun showBookshelfTranslationChapters(
+        bookTitle: String, summaries: List<SavedChapterTranslationSummary>,
+    ) {
+        val dateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        val labels = summaries.map { "${it.title} · ${dateFormat.format(Date(it.createdAtEpochMillis))}" }
+        AlertDialog.Builder(this).setTitle(bookTitle)
+            .setItems(labels.toTypedArray()) { _, index ->
+                val summary = summaries.getOrNull(index) ?: return@setItems
+                blockExecutor.execute {
+                    val result = runCatching { savedChapterTranslationStore().load(summary.file) }
+                    runOnUiThread {
+                        if (isDestroyed) return@runOnUiThread
+                        result.onSuccess {
+                            showChapterTranslation(it.title, it.sections, it.inputTokens, it.outputTokens, true)
+                        }.onFailure(::showDeepSeekChapterFailure)
+                    }
+                }
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     private fun showChapterTranslation(title: String, sections: List<SavedChapterTranslation.Section>,
         inputTokens: Int, outputTokens: Int, saved: Boolean) {
         val text = TextView(this).apply {
-            textSize = 16f
+            textSize = 18f
+            setLineSpacing(4.dp.toFloat(), 1.08f)
             setTextIsSelectable(true)
             setPadding(20.dp, 12.dp, 20.dp, 12.dp)
         }
         val scroll = ScrollView(this).apply { addView(text) }
         fun render(compare: Boolean) {
             val content = StringBuilder()
+            if (!compare) content.append("한국어 · AI 번역\n\n")
             sections.forEachIndexed { index, section ->
                 if (compare) content.append(index + 1).append(" · 원문\n")
-                    .append(section.source.trim()).append("\n\n")
-                content.append(index + 1).append(" · 한국어 · AI 번역\n")
-                    .append(section.translation).append("\n\n")
+                    .append(section.source.trim()).append("\n")
+                    .append("한국어\n")
+                content.append(section.translation.trim()).append(if (compare ||
+                    trailingLineBreakCount(section.source) >= 2) "\n\n" else "\n")
             }
+            content.append("\n")
             val peakEstimate = (inputTokens * 0.30 + outputTokens * 1.20) / 1_000_000.0
             content.append(getString(R.string.deepseek_chapter_usage, inputTokens, outputTokens, peakEstimate))
             content.append("\n").append(getString(if (saved) R.string.saved_chapter_translation_saved

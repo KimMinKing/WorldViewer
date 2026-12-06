@@ -26,10 +26,11 @@ class ChapterTranslationDecoration(private val adapter: TextBlockAdapter) : Recy
         layouts.get(key)?.let { return it }
         paint.set(source?.paint ?: Paint())
         paint.isAntiAlias = true
-        paint.textSize = (source?.paint?.textSize ?: 38f) * 0.82f
+        paint.textSize = (source?.paint?.textSize ?: 38f) * 0.94f
         paint.color = source?.currentTextColor ?: android.graphics.Color.DKGRAY
         return StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(paint), width)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(true).build()
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(true)
+            .setLineSpacing(2f * view.resources.displayMetrics.density, 1.06f).build()
             .also { layouts.put(key, it) }
     }
 
@@ -39,7 +40,7 @@ class ChapterTranslationDecoration(private val adapter: TextBlockAdapter) : Recy
         val block = adapter.blockAtOrNull(position) ?: return
         val text = translation(block) ?: return
         val paragraphGap = (view as? android.widget.TextView)?.let { source ->
-            (trailingLineBreakCount(block.text) * source.paint.fontSpacing * 0.82f).toInt()
+            (trailingLineBreakCount(block.text) * source.paint.fontSpacing * 0.94f).toInt()
         } ?: 0
         outRect.bottom = layout(view, text, parent.width - parent.paddingLeft - parent.paddingRight).height +
             (view.resources.displayMetrics.density * 20).toInt() + paragraphGap
