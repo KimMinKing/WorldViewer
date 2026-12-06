@@ -4066,10 +4066,25 @@ class MainActivity : Activity() {
         val text = TextView(this).apply {
             textSize = 18f
             setLineSpacing(4.dp.toFloat(), 1.08f)
+            setTextColor(Color.rgb(35, 33, 29))
             setTextIsSelectable(true)
             setPadding(20.dp, 12.dp, 20.dp, 12.dp)
         }
-        val scroll = ScrollView(this).apply { addView(text) }
+        val usage = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(82, 79, 74))
+            setPadding(20.dp, 12.dp, 20.dp, 20.dp)
+            val peakEstimate = (inputTokens * 0.30 + outputTokens * 1.20) / 1_000_000.0
+            this.text = getString(R.string.deepseek_chapter_usage, inputTokens, outputTokens, peakEstimate) +
+                "\n" + getString(if (saved) R.string.saved_chapter_translation_saved
+                    else R.string.saved_chapter_translation_failed)
+        }
+        val contentColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text)
+            addView(usage)
+        }
+        val scroll = ScrollView(this).apply { addView(contentColumn) }
         fun render(compare: Boolean) {
             val content = StringBuilder()
             if (!compare) content.append("한국어 · AI 번역\n\n")
@@ -4081,10 +4096,6 @@ class MainActivity : Activity() {
                     trailingLineBreakCount(section.source) >= 2) "\n\n" else "\n")
             }
             content.append("\n")
-            val peakEstimate = (inputTokens * 0.30 + outputTokens * 1.20) / 1_000_000.0
-            content.append(getString(R.string.deepseek_chapter_usage, inputTokens, outputTokens, peakEstimate))
-            content.append("\n").append(getString(if (saved) R.string.saved_chapter_translation_saved
-                else R.string.saved_chapter_translation_failed))
             text.text = content.toString()
             scroll.scrollTo(0, 0)
         }

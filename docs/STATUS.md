@@ -16,9 +16,9 @@
 ### 2026-12-06 — 계정·번역 보기와 독서 가독성 보강
 
 - 상태: 검증 대기 — 서버 테이블/RLS 및 두 기기 실계정 왕복이 남아 있다.
-- 변경: `MainActivity.kt`에서 책장에 계정·동기화와 저장 번역 바로가기를 두고 최근 성공·실패 및 받은/보낸 건수를 표시한다. 책 없는 동기화를 성공으로 표시하지 않는다. 책장에서 모든 저장 번역을 책·회차별로 열며, 책장에서 제거한 원문의 번역도 표시한다. 번역문 단독 보기의 반복 표기를 줄이고 글자·줄 간격을 넓혔다. `ChapterTranslationDecoration.kt`의 본문 아래 한국어 크기와 줄 간격, 책장 진행률 글자 대비를 조정했다. 시험판은 `0.1.37-dev-trial`(versionCode 38)이다.
-- 검증: `.\gradlew.bat assembleDebug test lint :app:assembleTrial --console=plain` 성공, 단위 테스트 XML 876건 실패·오류 0, `git diff --check` 오류 없음. `dist/WorldViewer-0.1.37-trial-2026-12-06.apk` 2,554,961바이트, SHA-256 `981FE9F2072FF1BF433CF611D0355B6EB146E44D7B0B43C86BC7375D18771CAE`.
-- 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug `0.1.37-dev`를 기존 데이터 유지 업그레이드했다. 책장 버튼·계정 미연결 안내·읽던 비율, 번역이 없을 때 안내, 검증용 저장 번역의 책·회차 목록을 확인했다. 검증용 파일은 정확히 제거하고 기존 책 목록을 보존했다. 휴대폰 잠금으로 번역 뷰어 최종 화면과 본문 아래 새 글자 간격은 미확인이다. 최근 logcat 3,000줄에서 AndroidRuntime 오류가 없었다.
+- 변경: `MainActivity.kt`에서 책장에 계정·동기화와 저장 번역 바로가기를 두고 최근 성공·실패 및 받은/보낸 건수를 표시한다. 책 없는 동기화를 성공으로 표시하지 않는다. 책장에서 모든 저장 번역을 책·회차별로 열며, 책장에서 제거한 원문의 번역도 표시한다. 번역문 단독 보기의 반복 표기를 줄이고 글자·줄 간격을 넓히며 사용량 안내를 작은 보조 글씨로 분리했다. `ChapterTranslationDecoration.kt`의 본문 아래 한국어 크기와 줄 간격, 책장 진행률 글자 대비를 조정했다. 시험판은 `0.1.37-dev-trial`(versionCode 38)이다.
+- 검증: `.\gradlew.bat assembleDebug test lint :app:assembleTrial :app:installDebug --console=plain` 성공, 단위 테스트 XML 876건 실패·오류 0, `git diff --check` 오류 없음. `dist/WorldViewer-0.1.37-trial-2026-12-06.apk` 2,554,937바이트, SHA-256 `899D6ABC0FB51394411CD0F80879067B3634B2CBBAA6A596FD678804F0C4DD6A`.
+- 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug `0.1.37-dev`를 기존 데이터 유지 업그레이드했다. 책장 버튼·계정 미연결 안내·읽던 비율, 번역이 없을 때 안내, 검증용 저장 번역의 책·회차 목록과 번역문 단독 보기·원문 대조 전환을 실제 화면에서 확인했다. 검증용 파일은 정확히 제거하고 기존 책 목록을 보존했다. 실제 소설 본문 아래 새 한국어 간격은 저장 번역이 없어 미확인이다. 최근 logcat 3,000줄에서 AndroidRuntime 오류가 없었다.
 - 미해결 문제: Supabase REST는 두 테이블에 `PGRST205`/HTTP 404를 반환한다. SQL/RLS가 적용되지 않아 실계정 위치·번역 왕복, 다른 계정 차단, 오프라인·취소 재실행을 검증하지 못했다. 브라우저 접근 호스트가 없어 관리 화면 SQL 적용도 불가했다. 공개 배포 전 서버 기록·계정 삭제 UI가 필요하다.
 - 다음 작업: Supabase SQL/RLS를 적용하고 두 기기에서 같은 계정의 위치·번역 왕복을 검증한다.
 
