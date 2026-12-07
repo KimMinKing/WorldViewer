@@ -18,7 +18,7 @@
 - 상태: 검증 대기 — 같은 계정의 두 기기 왕복, 저장 번역 내려받기, 다른 계정 차단은 남아 있다.
 - 변경: `SyncMergePolicy.kt`는 새로 가져온 책의 시작 위치(블록·오프셋 0)가 다른 기기의 읽던 위치를 최신 파일 시각만으로 덮지 않게 한다. `SupabaseBookSync.kt`는 페이지 순서를 안정화하고 로그인 세션 누락을 성공으로 표시하지 않는다. `MainActivity.kt`는 번역 저장 직후 업로드 결과를 책장 상태에 반영한다. 서버 응답·재시도·누락 테이블·취소 통합 테스트를 추가했다. 시험판 `0.1.38-dev-trial`(versionCode 39).
 - 검증: 사용자가 `docs/supabase-sync.sql` 실행 후 SQL Editor에서 성공을 확인했다. 플립6 실계정 로그인 후 읽던 위치 4건 업로드가 앱에 표시됐고 로컬 암호화 세션 파일이 확인됐다. 공개 키 단독 REST 조회는 HTTP 401로 거부됐다. `.\gradlew.bat assembleDebug test lint :app:assembleTrial --console=plain` 성공, 단위 테스트 XML 900건 실패·오류 0, `git diff --check` 오류 없음. `dist/WorldViewer-0.1.38-trial-2026-12-07.apk` 2,555,509바이트, SHA-256 `45BC94A1E1BEEC2DEE6D68D169B1422366FA2E1374F63A6528B19D12D3BEF975`.
-- 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug `0.1.38-dev`를 데이터 유지 설치했다. Android 16 에뮬레이터에는 같은 `Xian Ni.epub` 원본을 가져왔고 새 시작 위치 (0, 0)와 플립6의 읽던 위치 (2472, 36762)를 비교했다. 에뮬레이터는 아직 계정 로그인 전이며 최신 APK 설치가 응답하지 않아 확인 대기 중이다.
+- 기기 확인: Samsung Galaxy Z Flip6 SM-F741N, Android 17, debug `0.1.38-dev`를 데이터 유지 설치했다. Android 16 에뮬레이터는 설치 중 멈춰 재시작한 뒤 같은 debug APK의 해시 일치 설치와 `Xian Ni.epub` 재가져오기를 확인했다. 재시작 전 새 시작 위치 (0, 0)와 플립6의 읽던 위치 (2472, 36762)를 비교해 덮어쓰기 위험을 재현했다. 에뮬레이터는 아직 계정 로그인 전이다.
 - 미해결 문제: 확인 메일 링크가 `null` 페이지로 이동했다. 이메일 인증 자체는 끝나 로그인 가능하지만 Supabase Site URL·Confirm Signup 템플릿 값은 확인되지 않았다. 의도적으로 처음으로 돌아간 읽기 위치는 현재 다른 기기의 진행 위치보다 우선하지 않는다. 서버 기록·계정 삭제 UI는 공개 배포 전 필요하다.
 - 다음 작업: 에뮬레이터에 같은 계정으로 로그인해 위치·번역 왕복을 검증한다.
 
