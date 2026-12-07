@@ -16,14 +16,19 @@ data class BookSyncResult(val positionsDownloaded: Int, val positionsUploaded: I
 
 /** Explicit account sync; local originals and existing translation files are never removed. */
 class SupabaseBookSync(
-    private val account: SupabaseAccount,
+    private val sessionProvider: () -> SupabaseSession?,
+    private val baseUrl: String,
     private val positions: ReadingPositionStore,
     private val positionDirectory: File,
     private val translations: SavedChapterTranslationStore,
 ) {
+    constructor(account: SupabaseAccount, positions: ReadingPositionStore,
+        positionDirectory: File, translations: SavedChapterTranslationStore) :
+        this(account::validSession, SupabaseProject.URL, positions, positionDirectory, translations)
+
     fun syncBook(documentSha256: String, canApply: () -> Boolean = { true }): BookSyncResult {
         require(SHA.matches(documentSha256))
-        val session = account.validSession() ?: return BookSyncResult(0, 0, 0, 0)
+        val session = sessionProvider() ?: error("계정 로그인이 필요합니다.")
         var positionDown = 0
         var positionUp = 0
         var translationDown = 0
@@ -74,7 +79,7 @@ class SupabaseBookSync(
     }
 
     fun uploadTranslation(value: SavedChapterTranslation) {
-        account.validSession()?.let { uploadTranslation(it, value) }
+        uploadTranslation(sessionProvider() ?: error("계정 로그인이 필요합니다."), value)
     }
 
     private fun uploadPosition(session: SupabaseSession, value: ReadingPosition) {
@@ -103,13 +108,13 @@ class SupabaseBookSync(
     private fun get(table: String, session: SupabaseSession, document: String,
         limit: Int = 1, offset: Int = 0): JSONArray {
         val path = "$table?select=*&user_id=eq.${session.userId}&document_sha256=eq.$document" +
-            "&order=${if (table == "worldviewer_translations") "start_utf16.asc" else "updated_at.desc"}" +
+            "&order=${if (table == "worldviewer_translations") "start_utf16.asc,end_utf16.asc" else "updated_at.desc"}" +
             "&limit=$limit&offset=$offset"
         return JSONArray(request(path, session, "GET", null))
     }
 
     private fun request(path: String, session: SupabaseSession, method: String, body: JSONObject?): String {
-        val connection = (URL("${SupabaseProject.URL}/rest/v1/$path").openConnection() as HttpURLConnection).apply {
+        val connection = (URL("$baseUrl/rest/v1/$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 8_000
             readTimeout = 15_000

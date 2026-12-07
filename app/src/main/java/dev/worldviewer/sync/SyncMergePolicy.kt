@@ -11,6 +11,10 @@ object SyncMergePolicy {
         local == remote -> SyncAction.NONE
         local == null -> SyncAction.DOWNLOAD
         remote == null -> SyncAction.UPLOAD
+        local.blockIndex == 0 && local.utf16Offset == 0 &&
+            (remote.blockIndex > 0 || remote.utf16Offset > 0) -> SyncAction.DOWNLOAD
+        remote.blockIndex == 0 && remote.utf16Offset == 0 &&
+            (local.blockIndex > 0 || local.utf16Offset > 0) -> SyncAction.UPLOAD
         localModifiedAt > remoteModifiedAt -> SyncAction.UPLOAD
         else -> SyncAction.DOWNLOAD
     }
@@ -21,6 +25,7 @@ object SyncMergePolicy {
         remote == null -> SyncAction.UPLOAD
         local.createdAtEpochMillis > remote.createdAtEpochMillis -> SyncAction.UPLOAD
         remote.createdAtEpochMillis > local.createdAtEpochMillis -> SyncAction.DOWNLOAD
+        local != remote -> SyncAction.DOWNLOAD
         else -> SyncAction.NONE
     }
 }

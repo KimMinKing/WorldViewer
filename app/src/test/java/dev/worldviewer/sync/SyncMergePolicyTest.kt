@@ -18,6 +18,12 @@ class SyncMergePolicyTest {
         assertEquals(SyncAction.NONE, SyncMergePolicy.position(first, first, 300, 200))
     }
 
+    @Test fun freshImportAtStartCannotOverwriteReadingProgress() {
+        val start = ReadingPosition(document, 0, 0, "", "본문")
+        assertEquals(SyncAction.DOWNLOAD, SyncMergePolicy.position(start, second, 300, 200))
+        assertEquals(SyncAction.UPLOAD, SyncMergePolicy.position(second, start, 100, 200))
+    }
+
     @Test fun olderTranslationNeverReplacesNewerLocalResult() {
         val old = SavedChapterTranslation(document, 0, 2, "제1장", 100, 1, 1,
             listOf(SavedChapterTranslation.Section("你好", "안녕")))
@@ -28,5 +34,7 @@ class SyncMergePolicyTest {
         assertEquals(SyncAction.DOWNLOAD, SyncMergePolicy.translation(old, newer))
         assertEquals(SyncAction.UPLOAD, SyncMergePolicy.translation(newer, old))
         assertEquals(SyncAction.NONE, SyncMergePolicy.translation(newer, newer))
+        assertEquals(SyncAction.DOWNLOAD, SyncMergePolicy.translation(newer,
+            newer.copy(sections = listOf(SavedChapterTranslation.Section("你好", "반가워요")))))
     }
 }

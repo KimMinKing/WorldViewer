@@ -11,8 +11,8 @@ android {
         applicationId = "dev.worldviewer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.1.37-dev"
+        versionCode = 39
+        versionName = "0.1.38-dev"
     }
 
     buildFeatures {

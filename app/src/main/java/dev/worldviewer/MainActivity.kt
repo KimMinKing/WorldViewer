@@ -3929,9 +3929,18 @@ class MainActivity : Activity() {
                     val file = store.save(chapter)
                     runCatching { store.removeOlderVersionsOf(chapter, file) }
                         .onFailure { Log.w(CHAPTER_TAG, "older translation cleanup failed", it) }
-                    if (signedInEmail != null) syncExecutor.execute {
-                        runCatching { bookSync().uploadTranslation(chapter) }
-                            .onFailure { Log.w("WorldViewerSync", "translation upload deferred", it) }
+                    if (signedInEmail != null) {
+                        val syncAtSave = syncGeneration
+                        syncExecutor.execute {
+                            val upload = runCatching { bookSync().uploadTranslation(chapter) }
+                            upload.onFailure { Log.w("WorldViewerSync", "translation upload deferred", it) }
+                            runOnUiThread {
+                                if (!isDestroyed && signedInEmail != null && syncAtSave == syncGeneration) {
+                                    upload.onSuccess { recordSyncSuccess(0, 1) }
+                                        .onFailure { recordSyncFailure() }
+                                }
+                            }
+                        }
                     }
                     chapter
                 }
