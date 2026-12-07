@@ -33,6 +33,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.format.Formatter
 import android.text.style.ForegroundColorSpan
+import android.text.style.BackgroundColorSpan
 import android.util.Log
 import android.view.Gravity
 import android.view.GestureDetector
@@ -4094,6 +4095,27 @@ class MainActivity : Activity() {
             addView(usage)
         }
         val scroll = ScrollView(this).apply { addView(contentColumn) }
+        val searchInput = EditText(this).apply {
+            hint = "번역 내용 검색"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val nextResult = Button(this).apply { this.text = "다음" }
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(12.dp, 4.dp, 12.dp, 4.dp)
+            addView(searchInput, LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(nextResult)
+        }
+        val dialogContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(searchRow)
+            addView(scroll, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        var displayed = ""
+        var nextSearchFrom = 0
         fun render(compare: Boolean) {
             val content = StringBuilder()
             if (!compare) content.append("한국어 · AI 번역\n\n")
@@ -4105,14 +4127,47 @@ class MainActivity : Activity() {
                     trailingLineBreakCount(section.source) >= 2) "\n\n" else "\n")
             }
             content.append("\n")
-            text.text = content.toString()
+            displayed = content.toString()
+            text.text = displayed
+            nextSearchFrom = 0
             scroll.scrollTo(0, 0)
         }
+        nextResult.setOnClickListener {
+            val query = searchInput.text.toString().trim()
+            if (query.isEmpty()) {
+                searchInput.error = "검색어를 입력하세요."
+                return@setOnClickListener
+            }
+            val found = displayed.indexOf(query, nextSearchFrom, ignoreCase = true)
+                .takeIf { it >= 0 } ?: displayed.indexOf(query, ignoreCase = true)
+            if (found < 0) {
+                Toast.makeText(this, "찾는 내용이 없습니다.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val highlighted = SpannableString(displayed).apply {
+                setSpan(BackgroundColorSpan(Color.rgb(255, 226, 113)), found,
+                    found + query.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            text.text = highlighted
+            nextSearchFrom = found + query.length
+            text.post {
+                val line = text.layout?.getLineForOffset(found) ?: return@post
+                scroll.smoothScrollTo(0, text.top + text.layout.getLineTop(line) - 12.dp)
+            }
+        }
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                nextSearchFrom = 0
+                text.text = displayed
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
         var comparing = false
         render(comparing)
         val dialog = AlertDialog.Builder(this)
             .setTitle(title)
-            .setView(scroll)
+            .setView(dialogContent)
             .setNeutralButton(R.string.saved_chapter_translation_compare, null)
             .setPositiveButton(android.R.string.ok, null)
             .create()
