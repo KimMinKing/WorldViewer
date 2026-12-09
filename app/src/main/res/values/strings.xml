@@ -4,6 +4,11 @@
     <string name="reader_loading">worldviewer %1$s · 독서 fixture 준비 중</string>
     <string name="reader_ready">%1$s · %2$s · %3$d블록 · UTF-16 %4$d자</string>
     <string name="bookshelf">책장</string>
+    <string name="bookshelf_continue_reading">이어 읽기 · %1$s%2$s</string>
+    <string name="previous_chapter">이전 회차</string>
+    <string name="next_chapter">다음 회차</string>
+    <string name="no_previous_chapter">첫 회차입니다.</string>
+    <string name="no_next_chapter">마지막 회차입니다.</string>
     <string name="reader_back_to_bookshelf">←</string>
     <string name="reader_back_to_bookshelf_description">책장으로 돌아가기</string>
     <string name="bookshelf_loading">책장을 불러오는 중입니다.</string>

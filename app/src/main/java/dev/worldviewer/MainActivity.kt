@@ -99,6 +99,7 @@ import dev.worldviewer.reader.FolderTxtCandidate
 import dev.worldviewer.reader.FolderTxtScan
 import dev.worldviewer.reader.FolderTxtScanner
 import dev.worldviewer.reader.EpubChapter
+import dev.worldviewer.reader.EpubChapterNavigator
 import dev.worldviewer.reader.EpubImporter
 import dev.worldviewer.reader.EpubPublication
 import dev.worldviewer.reader.EpubPublicationStore
@@ -237,6 +238,7 @@ class MainActivity : Activity() {
     private lateinit var bookshelfSort: Spinner
     private lateinit var bookshelfEmptyView: TextView
     private lateinit var bookshelfStatusView: TextView
+    private lateinit var continueReadingButton: Button
     private var bookshelfSnapshot: BookshelfSnapshot? = null
     private var visibleBookshelfBooks: List<BookCatalogEntry> = emptyList()
     private var readerBackCallback: OnBackInvokedCallback? = null
@@ -249,6 +251,8 @@ class MainActivity : Activity() {
     private lateinit var bookmarkButton: Button
     private lateinit var styleButton: Button
     private lateinit var tableOfContentsButton: Button
+    private lateinit var chapterNavigationControls: LinearLayout
+    private var epubChapters: List<EpubChapter> = emptyList()
     private lateinit var searchButton: Button
     private lateinit var openTxtButton: Button
     private lateinit var cancelImportButton: Button
@@ -679,6 +683,25 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         )
+        chapterNavigationControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            addView(Button(this@MainActivity).apply {
+                text = getString(R.string.previous_chapter)
+                setOnClickListener { navigateAdjacentEpubChapter(-1) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = getString(R.string.next_chapter)
+                setOnClickListener { navigateAdjacentEpubChapter(1) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        if (compactControls) {
+            readerChrome.addView(chapterNavigationControls,
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        } else {
+            navigationControls.addView(chapterNavigationControls,
+                LinearLayout.LayoutParams(240.dp, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         readerFooter = TextView(this).apply {
             textSize = 11f
             gravity = Gravity.CENTER
@@ -734,6 +757,22 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(35, 33, 29))
             setPadding(0, 0, 0, 12.dp)
         })
+        continueReadingButton = Button(this).apply {
+            visibility = View.GONE
+            textSize = 16f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setOnClickListener {
+                val catalog = bookshelfSnapshot?.catalog ?: return@setOnClickListener
+                val book = catalog.books.firstOrNull { it.bookId == catalog.currentBookId }
+                    ?: catalog.books.maxByOrNull { it.lastOpenedAtEpochMillis }
+                    ?: return@setOnClickListener
+                if (book.bookId == currentDocumentSha256) openReaderFromBookshelf()
+                else openCatalogBook(book)
+            }
+        }
+        bookshelfHome.addView(continueReadingButton,
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         val bookshelfActions = LinearLayout(this).apply {
             orientation = if (compactControls) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         }
@@ -1009,6 +1048,10 @@ class MainActivity : Activity() {
                         utf16Length = summary.utf16Length,
                         savedPosition = resolvedSavedPosition,
                         restoredAnchorPosition = restoredAnchorPosition,
+                        epubChapters = runCatching {
+                            epubPublicationStore().load(metadata.sha256)?.chapters.orEmpty()
+                        }.onFailure { Log.w(CHAPTER_TAG, "EPUB chapter shortcuts unavailable", it) }
+                            .getOrDefault(emptyList()),
                     )
                 } catch (error: Exception) {
                     indexReader.close()
@@ -1051,6 +1094,8 @@ class MainActivity : Activity() {
                 val adapter = TextBlockAdapter(blockSource, renderer, resolvedStyle)
                 adapter.setCustomTypeface(resolvedTypeface)
                 currentDocumentSha256 = metadata?.sha256
+                epubChapters = recent?.epubChapters.orEmpty()
+                chapterNavigationControls.visibility = if (epubChapters.size > 1) View.VISIBLE else View.GONE
                 syncReadingTimer()
                 textBlockAdapter = adapter
                 reader.adapter = adapter
@@ -1636,6 +1681,14 @@ class MainActivity : Activity() {
     private fun renderBookshelfHome(snapshot: BookshelfSnapshot) {
         bookshelfSnapshot = snapshot
         bookshelfStatusView.visibility = View.GONE
+        val recent = snapshot.catalog.books.firstOrNull { it.bookId == snapshot.catalog.currentBookId }
+            ?: snapshot.catalog.books.maxByOrNull { it.lastOpenedAtEpochMillis }
+        continueReadingButton.visibility = if (recent == null) View.GONE else View.VISIBLE
+        if (recent != null) {
+            val progress = snapshot.progressTenths[recent.bookId]
+            continueReadingButton.text = getString(R.string.bookshelf_continue_reading, recent.displayName,
+                progress?.let { " · ${it / 10.0}%" }.orEmpty())
+        }
         renderBookshelfItems()
     }
 
@@ -2092,9 +2145,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTableOfContentsMenu() {
-        val hasEpub = currentDocumentSha256?.let {
-            runCatching { epubPublicationStore().load(it) != null }.getOrDefault(false)
-        } == true
+        val hasEpub = epubChapters.isNotEmpty()
         val actions = if (currentDocumentSha256 == null) {
             listOf(getString(R.string.table_of_contents_automatic))
         } else {
@@ -2120,33 +2171,34 @@ class MainActivity : Activity() {
     }
 
     private fun showEpubTableOfContents() {
-        val documentId = currentDocumentSha256 ?: return
-        blockExecutor.execute {
-            val result = runCatching { epubPublicationStore().load(documentId)?.chapters.orEmpty() }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                result.onSuccess { chapters ->
-                    val labels = chapters.map { chapter ->
-                        getString(
-                            R.string.table_of_contents_item,
-                            chapter.title,
-                            ReadingProgress.fromOffset(chapter.utf16Offset, documentUtf16Length) / 10.0,
-                        )
-                    }.toTypedArray()
-                    AlertDialog.Builder(this)
-                        .setTitle(R.string.table_of_contents_epub)
-                        .setItems(labels) { _, which -> chapters.getOrNull(which)?.let(::navigateToEpubChapter) }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                }.onFailure(::showManualChapterFailure)
-            }
-        }
+        val chapters = epubChapters
+        val labels = chapters.map { chapter ->
+            getString(R.string.table_of_contents_item, chapter.title,
+                ReadingProgress.fromOffset(chapter.utf16Offset, documentUtf16Length) / 10.0)
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.table_of_contents_epub)
+            .setItems(labels) { _, which -> chapters.getOrNull(which)?.let(::navigateToEpubChapter) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun navigateToEpubChapter(chapter: EpubChapter) {
         val origin = captureReaderAnchor() ?: return
         navigateToUtf16(chapter.utf16Offset, origin, reader.paddingTop + 1)
         Log.i(CHAPTER_TAG, "EPUB navigate utf16=${chapter.utf16Offset}")
+    }
+
+    private fun navigateAdjacentEpubChapter(direction: Int) {
+        if (navigationInFlight) return
+        val origin = captureReaderAnchor() ?: return
+        val chapter = EpubChapterNavigator.adjacent(epubChapters, origin.globalUtf16, direction)
+        if (chapter == null) {
+            Toast.makeText(this, if (direction > 0) R.string.no_next_chapter
+                else R.string.no_previous_chapter, Toast.LENGTH_SHORT).show()
+            return
+        }
+        navigateToUtf16(chapter.utf16Offset, origin, reader.paddingTop + 1)
     }
 
     private fun showSearchInput() {
@@ -5815,6 +5867,7 @@ class MainActivity : Activity() {
         val utf16Length: Int,
         val savedPosition: ReadingPosition?,
         val restoredAnchorPosition: Int?,
+        val epubChapters: List<EpubChapter>,
     )
 
     private data class BookshelfSnapshot(
