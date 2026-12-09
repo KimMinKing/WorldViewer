@@ -100,6 +100,7 @@ import dev.worldviewer.reader.FolderTxtScan
 import dev.worldviewer.reader.FolderTxtScanner
 import dev.worldviewer.reader.EpubChapter
 import dev.worldviewer.reader.EpubChapterNavigator
+import dev.worldviewer.reader.EpubChapterProgress
 import dev.worldviewer.reader.EpubImporter
 import dev.worldviewer.reader.EpubPublication
 import dev.worldviewer.reader.EpubPublicationStore
@@ -253,11 +254,13 @@ class MainActivity : Activity() {
     private lateinit var tableOfContentsButton: Button
     private lateinit var chapterNavigationControls: LinearLayout
     private var epubChapters: List<EpubChapter> = emptyList()
+    private var epubChapterProgress: EpubChapterProgress? = null
     private lateinit var searchButton: Button
     private lateinit var openTxtButton: Button
     private lateinit var cancelImportButton: Button
     private lateinit var readingProgressView: TextView
     private lateinit var readerFooter: TextView
+    private lateinit var chapterProgressView: TextView
     private lateinit var readingProgressSeekBar: SeekBar
     private var readerFooterProgress = 0
     private var batteryPercent: Int? = null
@@ -710,9 +713,24 @@ class MainActivity : Activity() {
             isClickable = false
         }
         updateReaderFooter()
+        chapterProgressView = TextView(this).apply {
+            textSize = 11f
+            gravity = Gravity.CENTER
+            minHeight = 18.dp
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(8.dp, 0, 8.dp, 0)
+            visibility = View.GONE
+            isClickable = false
+        }
         val readerBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, 16.dp)
             addView(reader, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(chapterProgressView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
             addView(readerFooter, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1095,7 +1113,6 @@ class MainActivity : Activity() {
                 adapter.setCustomTypeface(resolvedTypeface)
                 currentDocumentSha256 = metadata?.sha256
                 epubChapters = recent?.epubChapters.orEmpty()
-                chapterNavigationControls.visibility = if (epubChapters.size > 1) View.VISIBLE else View.GONE
                 syncReadingTimer()
                 textBlockAdapter = adapter
                 reader.adapter = adapter
@@ -1107,6 +1124,11 @@ class MainActivity : Activity() {
                 adapter.restorePinyinOverrides(restoredPinyinOverrides(savedInstanceState))
                 val documentLength = recent?.utf16Length ?: sourceText.length
                 documentUtf16Length = documentLength
+                val chapterProgress = EpubChapterProgress(epubChapters, documentLength)
+                epubChapterProgress = chapterProgress
+                chapterNavigationControls.visibility = if (chapterProgress.distinctChapterCount > 1)
+                    View.VISIBLE else View.GONE
+                chapterProgressView.visibility = View.GONE
                 previousNavigationAnchor = previousNavigationAnchor?.takeIf { anchor ->
                     anchor.position in 0 until blockSource.blockCount &&
                         anchor.globalUtf16 in 0 until documentLength
@@ -1636,6 +1658,7 @@ class MainActivity : Activity() {
         reader.translationY = 0f
         setReaderChromeVisible(false)
         reader.visibility = View.INVISIBLE
+        chapterProgressView.visibility = View.GONE
         readerFooter.visibility = View.GONE
         bookshelfHome.visibility = View.VISIBLE
         syncReadingTimer()
@@ -1794,6 +1817,7 @@ class MainActivity : Activity() {
         bookshelfHome.visibility = View.GONE
         reader.visibility = View.VISIBLE
         readerFooter.visibility = View.VISIBLE
+        reader.post { updateReadingProgress() }
         syncReadingTimer()
         rootLayout.setBackgroundColor(currentReaderStyle.resolvedBackgroundColor())
         applySystemBarAppearance(hasDarkReaderBackground(currentReaderStyle))
@@ -2965,6 +2989,8 @@ class MainActivity : Activity() {
         selectionControls.setBackgroundColor(background)
         statusView.setTextColor(accent)
         readingProgressView.setTextColor(accent)
+        chapterProgressView.setTextColor(accent)
+        chapterProgressView.setBackgroundColor(background)
         readerFooter.setTextColor(accent)
         readerFooter.setBackgroundColor(background)
         applyControlTheme(readerChrome, text, Color.argb(238, Color.red(button), Color.green(button), Color.blue(button)))
@@ -5196,15 +5222,33 @@ class MainActivity : Activity() {
         val anchor = captureReaderAnchor() ?: return
         val progress = ReadingProgress.fromOffset(anchor.globalUtf16, documentUtf16Length)
         readingProgressSeekBar.progress = progress
-        updateReadingProgressLabel(progress)
+        updateReadingProgressLabel(progress, anchor.globalUtf16)
     }
 
-    private fun updateReadingProgressLabel(progress: Int) {
+    private fun updateReadingProgressLabel(
+        progress: Int,
+        chapterOffset: Int = ReadingProgress.toOffset(progress, documentUtf16Length),
+    ) {
         readerFooterProgress = progress.coerceIn(0, ReadingProgress.MAX)
         val percent = readerFooterProgress / 10.0
         readingProgressView.text = getString(R.string.reading_progress, percent)
         readingProgressSeekBar.contentDescription = getString(R.string.reading_progress_description, percent)
+        updateChapterProgressLabel(chapterOffset)
         updateReaderFooter()
+    }
+
+    private fun updateChapterProgressLabel(utf16Offset: Int) {
+        if (!::chapterProgressView.isInitialized) return
+        if (bookshelfHome.visibility == View.VISIBLE) {
+            chapterProgressView.visibility = View.GONE
+            return
+        }
+        val chapter = epubChapterProgress?.atOffset(utf16Offset)
+        chapterProgressView.visibility = if (chapter == null) View.GONE else View.VISIBLE
+        if (chapter != null) {
+            chapterProgressView.text = getString(R.string.reader_chapter_progress,
+                chapter.title, chapter.progressTenths / 10.0)
+        }
     }
 
     private fun updateReaderFooter() {
@@ -5234,7 +5278,7 @@ class MainActivity : Activity() {
             readingProgressSeekBar.isEnabled = documentUtf16Length > 1
             previousLocationButton.isEnabled = true
             readingProgressSeekBar.progress = ReadingProgress.fromOffset(target, documentUtf16Length)
-            updateReadingProgressLabel(readingProgressSeekBar.progress)
+            updateReadingProgressLabel(readingProgressSeekBar.progress, target)
             restoreReaderAnchor(ReaderAnchor(position, target, screenY))
             Log.i(
                 NAVIGATION_TAG,

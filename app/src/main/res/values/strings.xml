@@ -9,6 +9,7 @@
     <string name="next_chapter">다음 회차</string>
     <string name="no_previous_chapter">첫 회차입니다.</string>
     <string name="no_next_chapter">마지막 회차입니다.</string>
+    <string name="reader_chapter_progress">%1$s · 회차 %2$.1f%%</string>
     <string name="reader_back_to_bookshelf">←</string>
     <string name="reader_back_to_bookshelf_description">책장으로 돌아가기</string>
     <string name="bookshelf_loading">책장을 불러오는 중입니다.</string>
